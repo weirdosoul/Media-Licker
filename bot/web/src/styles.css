@@ -1775,3 +1775,38 @@ section[id] { scroll-margin-top: 24px; }
   list-style: none;
   padding: 0;
 }
+
+/* ── Android app download ──────────────────────────────────────────────── */
+.nav-links {
+  gap: 10px;
+}
+
+.footer-btn.apk-cta {
+  display: flex;
+  justify-content: center;
+  max-width: 560px;
+  height: 52px;
+  margin: 12px auto 0;
+  border-radius: 999px;
+  font-size: 15px;
+}
+
+.apk-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* One header row on phones: GitHub keeps only its icon. */
+@media (max-width: 480px) {
+  .header-github {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .header-github span {
+    display: none;
+  }
+}

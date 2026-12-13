@@ -777,6 +777,34 @@ function DownloadPage({
 }
 
 /* ── Root Application ───────────────────────────────────────────────────── */
+// The newest APK. The link goes to the release page; a plain click asks GitHub for the file
+// itself, so the download starts straight away and never goes stale between releases.
+const APK_PAGE = "https://github.com/zidhuxdev/Media-Licker/releases/latest";
+const APK_API = "https://api.github.com/repos/zidhuxdev/Media-Licker/releases/latest";
+
+async function downloadApk(event: React.MouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  try {
+    const release = await (await fetch(APK_API)).json();
+    const apk = release.assets.find((a: { name: string }) => a.name.endsWith(".apk"));
+    window.location.assign(apk.browser_download_url);
+  } catch {
+    window.location.assign(APK_PAGE);
+  }
+}
+
+function ApkButton({ className, label }: { className: string; label: string }) {
+  return (
+    <a className={className} href={APK_PAGE} onClick={(e) => void downloadApk(e)} aria-label="Download the Android APK">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" />
+      </svg>
+      <span>{label}</span>
+    </a>
+  );
+}
+
 export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
   const [routeParams, setRouteParams] = useState<DownloadRouteParams | null>(() =>
     parseRouteFromLocation(),
@@ -938,8 +966,10 @@ export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
           </a>
 
           <div className="nav-links">
+            <ApkButton className="footer-btn" label="APK" />
             <a
-              className="footer-btn"
+              className="footer-btn header-github"
+              aria-label="GitHub"
               href="https://github.com/zidhuxdev/Media-Licker"
               target="_blank"
               rel="noreferrer"
@@ -1030,6 +1060,9 @@ export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
               </form>
 
               {inputError && <div className="error-banner">{inputError}</div>}
+
+              <ApkButton className="footer-btn apk-cta" label="Download Android APK" />
+              <p className="apk-note">Free, no login. Android 10 or newer.</p>
             </section>
 
             <section id="how" className="stamps-section" aria-label="How Media Licker works">
