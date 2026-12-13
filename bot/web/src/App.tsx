@@ -886,6 +886,18 @@ export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
     launchUrl(urlInput);
   };
 
+  // The Paste button, as in the app: read the clipboard and go straight on if it is a link.
+  const pasteFromClipboard = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      setUrlInput(text);
+      launchUrl(text);
+    } catch {
+      setInputError("Your browser blocked the clipboard. Paste into the box instead.");
+      urlInputRef.current?.focus();
+    }
+  };
+
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData.getData("text").trim();
     if (isValidHttpUrl(pasted)) {
@@ -909,8 +921,6 @@ export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
 
   return (
     <div className="page-shell">
-      <div className="pixel-accent-rail" aria-hidden="true" />
-
       <header className="header">
         <div className="header-inner">
           <a
@@ -994,7 +1004,7 @@ export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
                       autoComplete="off"
                       spellCheck={false}
                     />
-                    {urlInput && (
+                    {urlInput ? (
                       <button
                         type="button"
                         className="clear-input mono"
@@ -1006,6 +1016,10 @@ export function App({ ssrPath = "/" }: { ssrPath?: string } = {}) {
                         }}
                       >
                         ✕
+                      </button>
+                    ) : (
+                      <button type="button" className="paste-chip" onClick={() => void pasteFromClipboard()}>
+                        Paste
                       </button>
                     )}
                   </div>
