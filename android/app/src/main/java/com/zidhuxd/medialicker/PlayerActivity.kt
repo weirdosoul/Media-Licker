@@ -8,12 +8,14 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -58,10 +60,17 @@ class PlayerActivity : Activity() {
     private var ready = false
     private var dragging = false
 
+    /** To notice a picture that stops while the sound carries on. */
+    private var player: MediaPlayer? = null
+    private var shown = -1L
+    private var shownAt = 0
+    private var rescues = 0
+
     private val clock = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
             paint()
+            watch()
             clock.postDelayed(this, 400)
         }
     }
@@ -187,6 +196,8 @@ class PlayerActivity : Activity() {
         setContentView(root)
 
         video.setOnPreparedListener {
+            player = it
+            shown = -1
             ready = true
             if (position > 0) video.seekTo(position)
             if (wanted) video.start()
@@ -208,6 +219,8 @@ class PlayerActivity : Activity() {
 
     private fun load() {
         ready = false
+        player = null
+        rescues = 0
         val id = queue[index]
         val found = Jobs.saved(id)
         previous.alpha = if (index > 0) 1f else 0.3f
@@ -271,7 +284,39 @@ class PlayerActivity : Activity() {
         if (!ready) return
         position = to.coerceIn(0, maxOf(0, video.duration))
         video.seekTo(position)
+        shown = -1
         paint()
+    }
+
+    /**
+     * Some phones lose the picture mid-video and keep playing the sound. When no new frame has
+     * reached the screen for three seconds of playback, the video is opened again at that point.
+     */
+    private fun watch() {
+        if (!ready || !wanted || dragging || !mime.startsWith("video/") || !video.isPlaying) return
+        val stats = runCatching { player?.metrics }.getOrNull() ?: return
+        @Suppress("DEPRECATION")
+        fun number(key: String) = stats.get(key) as? Number
+        val frames = number(MediaPlayer.MetricsConstants.FRAMES)?.toLong() ?: return
+        val drawn = frames - (number(MediaPlayer.MetricsConstants.FRAMES_DROPPED)?.toLong() ?: 0)
+        val now = video.currentPosition
+        if (drawn != shown || now < shownAt) {
+            shown = drawn
+            shownAt = now
+            return
+        }
+        // Slideshow-like videos may hold one picture for a long time, so they are left alone.
+        if (now - shownAt < 3000 || (number("android.media.mediaplayer.fps")?.toDouble() ?: 0.0) < 10) return
+        shownAt = now
+        if (rescues >= 2) {
+            if (rescues++ == 2) Toast.makeText(this, "The picture keeps freezing. Try Open in another app.", Toast.LENGTH_LONG).show()
+            return
+        }
+        rescues++
+        Log.w("MediaLicker", "picture stalled at $now ms ($frames frames, $drawn drawn); reopening")
+        position = now
+        ready = false
+        video.setVideoURI(uri)
     }
 
     private fun paint() {
