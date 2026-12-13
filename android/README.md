@@ -20,6 +20,7 @@ Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 - A queue of several ends with a single **All downloads complete** notification, and
   **Cancel all** on **Files** stops the whole queue.
 - A dropped connection does not fail a download: it waits and carries on from where it stopped.
+- If YouTube asks for a bot check, the queue pauses and tries again, for up to about an hour.
 - **Files** shows what is downloading and what is saved, with open, share and remove.
 - Switching tabs keeps the video or playlist you opened, until you tap **New link**.
 - **Settings** lists the supported sites.

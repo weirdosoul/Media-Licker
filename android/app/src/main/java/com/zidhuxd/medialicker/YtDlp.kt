@@ -13,8 +13,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** A dropped or refused connection: worth another try. [expired] means the saved addresses are stale. */
-class NetworkError(message: String, val expired: Boolean) : IOException(message)
+/**
+ * A dropped or refused connection: worth another try. [expired] means the saved addresses are stale,
+ * [blocked] that the site is turning this connection away for a while.
+ */
+class NetworkError(message: String, val expired: Boolean, val blocked: Boolean = false) : IOException(message)
 
 /** Runs yt-dlp. Format selection mirrors bot/src/dl-formats.js. */
 object YtDlp {
@@ -134,7 +137,7 @@ object YtDlp {
     private fun fallbackFor(error: String): List<String>? = when {
         Regex("Requested format is not available", RegexOption.IGNORE_CASE).containsMatchIn(error) ->
             listOf("--extractor-args", "youtube:player_client=web_safari,mweb,tv,web")
-        Regex("confirm you'?re not a bot|Sign in to confirm", RegexOption.IGNORE_CASE).containsMatchIn(error) ->
+        Regex("confirm you['’]?re not a bot|Sign in to confirm", RegexOption.IGNORE_CASE).containsMatchIn(error) ->
             listOf("--extractor-args", "youtube:player_client=mweb,tv,android_vr,web_embedded")
         else -> null
     }
@@ -163,11 +166,19 @@ object YtDlp {
         RegexOption.IGNORE_CASE,
     )
 
+    // YouTube words its bot check with a curly apostrophe, and it starts "Sign in to…".
+    private val BLOCKED = Regex(
+        "confirm you['’]?re not a bot|bot detection|rate-limited by YouTube|" +
+            "content isn['’]?t available, try again later|HTTP Error 429|Too Many Requests",
+        RegexOption.IGNORE_CASE,
+    )
+
     private fun failure(raw: String): IOException {
         val last = raw.lineSequence().map { it.trim() }.filter { it.startsWith("ERROR") }.lastOrNull().orEmpty()
         Log.w("MediaLicker", last.ifEmpty { raw.trim().takeLast(300) }.replace(Regex("https?://\\S+"), "<url>"))
         val message = cleanError(raw)
-        return if (DROPPED.containsMatchIn(last)) NetworkError(message, "HTTP Error 403" in last)
+        val blocked = BLOCKED.containsMatchIn(last)
+        return if (blocked || DROPPED.containsMatchIn(last)) NetworkError(message, "HTTP Error 403" in last, blocked)
         else IOException(message)
     }
 
@@ -179,10 +190,10 @@ object YtDlp {
         return when {
             has("Unsupported URL|No video formats|No video") ->
                 "No downloadable media found at that link, or the site is not supported."
+            has("confirm you['’]?re not a bot|bot detection|rate-limited by YouTube|content isn['’]?t available, try again") ->
+                "The site is blocking this connection for now (bot check). Try later, or switch between Wi-Fi and mobile data."
             has("HTTP Error 429|Too Many Requests|rate-?limit") ->
                 "This site is limiting requests right now. Wait a minute and try again."
-            has("confirm you'?re not a bot|bot detection") ->
-                "The site asked for a bot check. Try again on another network, or update yt-dlp."
             has("Private video") -> "This video is private."
             has("Sign in|log ?in|authentication") -> "This media needs an account, so it cannot be saved."
             DROPPED.containsMatchIn(msg) ->

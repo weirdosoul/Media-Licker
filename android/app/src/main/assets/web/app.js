@@ -691,7 +691,7 @@ function playlistRow(entry, i) {
     row.job = job;
     meta.textContent = {
       queued: "Waiting…",
-      retrying: "Connection lost, retrying…",
+      retrying: job.limited ? "YouTube asked to slow down…" : "Connection lost, retrying…",
       downloading: `Downloading ${Math.round(job.percent || 0)}%`,
       postprocessing: "Merging…",
       saving: "Saving…",
@@ -788,7 +788,7 @@ function jobView(job) {
   }[job.status];
   const running = job.status === "downloading";
   return {
-    stage,
+    stage: job.limited ? "YouTube asked to slow down, waiting…" : stage,
     percent,
     bytes: running && job.total ? `${formatBytes(job.downloaded)} / ${formatBytes(job.total)}` : "",
     speed: running && job.speed ? `${formatBytes(job.speed)}/s` : "",

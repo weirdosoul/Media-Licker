@@ -17,11 +17,18 @@ import java.util.concurrent.Executors
 
 /** Download queue (two at a time) plus the on-device history of saved files. */
 object Jobs {
+    private const val STILL_BLOCKED = "ERROR: confirm you're not a bot"
     private lateinit var app: Context
     private val pool = Executors.newFixedThreadPool(2)
     private val jobs = ConcurrentHashMap<String, Job>()
     /** Everything queued since the app was last idle, for the progress notification and its summary. */
     private val batch = mutableListOf<Job>()
+
+    // YouTube turns a busy connection away for a while. The whole queue waits then, because
+    // asking again with each remaining video only makes the block longer.
+    private val HOLD_MINUTES = intArrayOf(2, 5, 10, 20, 30)
+    @Volatile private var holdUntil = 0L
+    @Volatile private var holds = 0
 
     class Progress(val title: String, val text: String, val percent: Int)
 
@@ -47,6 +54,8 @@ object Jobs {
         @Volatile var speed = 0L
         @Volatile var error: String? = null
         @Volatile var run: YtDlp.Run? = null
+        /** Waiting for YouTube to let this connection through again. */
+        @Volatile var limited = false
         val created = System.currentTimeMillis()
 
         val active get() = status in setOf("queued", "downloading", "retrying", "postprocessing", "saving")
@@ -56,6 +65,7 @@ object Jobs {
             .put("title", title).put("thumbnail", thumbnail).put("status", status)
             .put("percent", percent).put("downloaded", downloaded).put("total", total)
             .put("speed", speed).put("error", error ?: JSONObject.NULL).put("created", created)
+            .put("limited", limited && status == "retrying")
     }
 
     fun init(context: Context) {
@@ -88,7 +98,9 @@ object Jobs {
         val percent = now.percent.toInt()
         val speed = if (now.speed > 0) " · %.1f MB/s".format(now.speed / 1048576.0) else ""
         val title = if (all.size == 1) now.title else "Downloading ${all.size - active.size + 1} of ${all.size}"
+        val minutes = (holdUntil - System.currentTimeMillis() + 59_999) / 60_000
         val text = when {
+            stalled() && minutes > 0 && active.any { it.limited } -> "YouTube asked to slow down. Retrying in $minutes min"
             stalled() -> "Waiting for the connection…"
             all.size == 1 -> "$percent%$speed"
             else -> "$percent%$speed · ${now.title}"
@@ -133,7 +145,11 @@ object Jobs {
         )
         job.untitled = body.optString("title").isBlank()
         synchronized(batch) {
-            if (batch.none { it.active }) batch.clear()
+            if (batch.none { it.active }) {
+                batch.clear()
+                holds = 0
+                holdUntil = 0
+            }
             batch.add(job)
             jobs[job.id] = job
         }
@@ -156,14 +172,26 @@ object Jobs {
             if (job.status == "canceled") return
             var failures = 0
             var reached = 0L
+            val youtube = YtDlp.isYouTube(job.url)
             while (true) {
+                if (youtube) {
+                    if (!waitOutHold(job)) return
+                    // Still blocked after every wait: fail the rest without asking again.
+                    if (holds > HOLD_MINUTES.size) throw IOException(YtDlp.cleanError(STILL_BLOCKED))
+                }
                 // With no connection at all, say so at once instead of letting yt-dlp time out.
                 if (!online() && !pause(job, 0)) return
                 try {
                     fetch(job, dir)
+                    if (youtube) holds = 0
                     break
                 } catch (e: NetworkError) {
                     if (job.status == "canceled") return
+                    if (e.blocked && youtube) {
+                        YtDlp.forget(job.url)
+                        if (!hold()) throw e
+                        continue
+                    }
                     // What is already here is kept and resumed. Getting further starts the count again.
                     val have = dir.walk().filter { it.isFile }.sumOf { it.length() }
                     failures = if (have > reached) 1 else failures + 1
@@ -232,6 +260,31 @@ object Jobs {
             dir.deleteRecursively()
             run(null)
         }
+    }
+
+    /** Starts (or joins) a wait; false once the longest one has not helped. */
+    @Synchronized
+    private fun hold(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now < holdUntil) return true
+        if (holds >= HOLD_MINUTES.size) {
+            holds = HOLD_MINUTES.size + 1
+            return false
+        }
+        holdUntil = now + HOLD_MINUTES[holds++] * 60_000L
+        return true
+    }
+
+    /** False if the job was cancelled while waiting. */
+    private fun waitOutHold(job: Job): Boolean {
+        if (job.status == "canceled") return false
+        if (System.currentTimeMillis() >= holdUntil) return true
+        job.status = "retrying"
+        job.limited = true
+        job.speed = 0
+        while (job.status == "retrying" && System.currentTimeMillis() < holdUntil) Thread.sleep(500)
+        job.limited = false
+        return job.status == "retrying"
     }
 
     /** Waits out a dropped connection; false if the job was cancelled meanwhile. */
