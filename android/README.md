@@ -12,8 +12,12 @@ Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 - The title and thumbnail appear first, while yt-dlp is still reading the qualities.
 - Open the app with a link copied and it asks whether to download from it. Each copy is asked about once.
 - Every quality the source has up to 4K, MP3 audio and the thumbnail.
+- YouTube playlists: pick the videos and one quality (1080p to 360p, or MP3). Up to 200 videos,
+  saved in a folder named after the playlist.
 - Downloads continue in the background with a progress notification.
 - Saved list with open, share and remove.
+- Switching tabs keeps the video or playlist you opened, until you tap **New link**.
+- **Settings** lists the supported sites.
 
 Needs Android 10 or newer on a 64-bit ARM phone.
 
@@ -28,7 +32,7 @@ The app asks to download its engine (about 26 MB), and checks each file's SHA-25
 
 FFmpeg, FFprobe and QuickJS are inside the APK, because Android does not allow an app to run
 programs it downloaded after installation. **Settings → Check for updates** looks for a newer app
-release and a newer yt-dlp. Python, FFmpeg and QuickJS update with the app.
+release, and installs a newer yt-dlp on the spot if there is one. Python, FFmpeg and QuickJS update with the app.
 
 ## Build it
 

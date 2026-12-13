@@ -183,18 +183,26 @@ const lens = (() => {
   };
 })();
 let view = "";
+/* The Lick tab keeps what was opened on it (a video or a playlist) until "New link" or Back. */
+let homeView = "home";
+let homeScroll = 0;
+const tabOf = (name) => (name === "result" || name === "playlist" ? "home" : name);
 function show(name) {
   if (view === name) return;
+  const returning = name === homeView && name !== "home" && TABS.includes(view);
+  if (view === homeView) homeScroll = window.scrollY;
+  if (name === "result" || name === "playlist") homeView = name;
   // Screens slide in from the side their tab is on; a result rises from below.
-  const from = TABS.indexOf(view);
-  const to = TABS.indexOf(name);
+  const from = TABS.indexOf(tabOf(view));
+  const to = TABS.indexOf(tabOf(name));
   const main = $("main").style;
-  main.setProperty("--enter-x", from >= 0 && to >= 0 ? `${to > from ? 28 : -28}px` : "0px");
-  main.setProperty("--enter-y", from >= 0 && to >= 0 ? "0px" : "10px");
+  const sideways = from >= 0 && to >= 0 && from !== to;
+  main.setProperty("--enter-x", sideways ? `${to > from ? 28 : -28}px` : "0px");
+  main.setProperty("--enter-y", sideways ? "0px" : "10px");
   view = name;
   for (const node of document.querySelectorAll(".view")) node.hidden = node.id !== `view-${name}`;
   $("tabs").hidden = name === "setup";
-  const tab = name === "result" ? "home" : name;
+  const tab = tabOf(name);
   const index = TABS.indexOf(tab);
   if (index >= 0) {
     lens.go(index);
@@ -204,8 +212,9 @@ function show(name) {
       else b.removeAttribute("aria-current");
     }
   }
-  window.scrollTo(0, 0);
-  if (name === "home") pollJobs();
+  window.scrollTo(0, returning ? homeScroll : 0);
+  if (tab === "home") pollJobs();
+  if (returning && name === "playlist" && current.rows.length) refreshPlaylist();
   if (name === "saved") loadHistory();
   if (name === "about") loadVersions();
 }
@@ -215,9 +224,13 @@ window.onBack = () => {
     $("offer").hidden = true;
     return true;
   }
-  if (view === "result" || view === "saved" || view === "about") {
+  if (isSubView()) {
     leaveResult();
     show("home");
+    return true;
+  }
+  if (view === "saved" || view === "about") {
+    show(homeView);
     return true;
   }
   return false;
@@ -268,31 +281,17 @@ function renderVersions(s) {
   if (state === shownVersions) return;
   shownVersions = state;
   const working = s.phase === "working";
-  const rows = [
-    ["Media Licker", s.appVersion, latest?.app],
-    ["yt-dlp", s.ytdlpVersion || "not installed", latest?.ytdlp],
-    ["Python", s.pythonVersion, null],
-  ];
+  const app = latest?.app;
   $("versions").replaceChildren(
-    ...rows.map(([name, version, check]) =>
-      el("li", {}, el("span", {}, name, el("small", {}, version)),
-        el("b", check && !check.newer ? { class: "ok" } : {},
-          check ? (check.newer ? `${check.latest} available` : "Up to date") : name === "Python" ? "Comes with the app" : "")),
-    ),
+    el("li", {}, el("span", {}, "Media Licker", el("small", {}, s.appVersion)),
+      el("b", app && !app.newer ? { class: "ok" } : {}, app ? (app.newer ? `${app.latest} available` : "Up to date") : "")),
   );
   $("get-app").hidden = !latest?.app.newer;
   $("get-app").textContent = latest?.app.newer ? `Get Media Licker ${latest.app.latest}` : "";
-  $("update").hidden = !working && !latest?.ytdlp.newer;
-  $("update").disabled = working;
-  $("update").textContent = working ? s.step || "Updating…" : "Update yt-dlp";
   if (updating && !working) {
     updating = false;
-    if (s.phase === "error") $("update-note").textContent = s.error;
-    else {
-      latest.ytdlp.newer = false;
-      $("update-note").textContent = `yt-dlp is now ${s.ytdlpVersion}.`;
-      renderVersions(s);
-    }
+    if (s.phase !== "error") latest.ytdlp.newer = false;
+    $("update-note").textContent = s.phase === "error" ? s.error : "The downloader is up to date.";
   }
 }
 async function loadVersions() {
@@ -303,9 +302,15 @@ $("check").addEventListener("click", async () => {
   $("check").textContent = "Checking…";
   try {
     latest = await api("GET", "updates");
-    const newer = latest.app.newer || latest.ytdlp.newer;
-    $("update-note").textContent = newer ? "New versions are ready." : "You have the latest versions.";
+    $("update-note").textContent = latest.app.newer ? "A new version is ready." : "You have the latest version.";
     await loadVersions();
+    // The part that reads the sites changes often, so a check brings it up to date by itself.
+    if (latest.ytdlp.newer) {
+      await api("POST", "setup", { update: true });
+      $("update-note").textContent = "Updating the downloader…";
+      updating = true;
+      pollSetup();
+    }
   } catch (err) {
     $("update-note").textContent = err.message;
   }
@@ -313,15 +318,6 @@ $("check").addEventListener("click", async () => {
   $("check").textContent = "Check for updates";
 });
 $("get-app").addEventListener("click", () => api("POST", "open-url", { url: latest.app.url }));
-$("update").addEventListener("click", async () => {
-  try {
-    await api("POST", "setup", { update: true });
-    updating = true;
-    pollSetup();
-  } catch (err) {
-    $("update-note").textContent = err.message;
-  }
-});
 $("share-app").addEventListener("click", () => api("POST", "share-app", {}));
 for (const b of document.querySelectorAll("[data-link]")) {
   b.addEventListener("click", () => api("POST", "open-url", { url: b.dataset.link }));
@@ -371,12 +367,28 @@ function probeMessage(s) {
   if (s < 40) return "Some sites take a little longer…";
   return "Still working, hang tight…";
 }
+const isSubView = () => view === "result" || view === "playlist";
+/* A YouTube link that names a playlist. Mixes are endless, and Watch later needs a sign-in. */
+function playlistOf(url) {
+  try {
+    const u = new URL(url);
+    const list = u.searchParams.get("list");
+    if (!/^(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)$/i.test(u.hostname) || !list || /^(RD|WL|LL)/.test(list)) return null;
+    return { url: `https://www.youtube.com/playlist?list=${encodeURIComponent(list)}`, only: u.pathname === "/playlist" };
+  } catch {
+    return null;
+  }
+}
 function leaveResult() {
+  homeView = "home";
   current.token++;
   clearInterval(probeTimer);
   $("url").value = "";
 }
 async function openLink(url) {
+  const list = playlistOf(url);
+  if (list?.only) return openPlaylist(list.url);
+  $("whole-list").hidden = !list;
   const token = ++current.token;
   $("offer").hidden = true;
   Object.assign(current, { url, info: null, rows: [], jobs: {} });
@@ -430,7 +442,8 @@ function noThumb(text) {
 function showThumb(src) {
   const img = el("img", { src: src.replace(/^http:/, "https:"), alt: "" });
   img.addEventListener("error", () => noThumb("No thumbnail"));
-  $("thumb").className = "thumb";
+  img.addEventListener("load", () => $("thumb").classList.remove("skeleton"));
+  $("thumb").className = "thumb skeleton";
   $("thumb").replaceChildren(img);
 }
 /* YouTube thumbnails have a fixed address, so they need no lookup at all. */
@@ -570,6 +583,192 @@ function qualityRow(opt, i) {
   return node;
 }
 
+/* ── Playlists ── */
+const ACTIVE = ["queued", "downloading", "postprocessing", "saving"];
+let quality = "720";
+let folder = "";
+
+async function openPlaylist(url) {
+  const token = ++current.token;
+  clearInterval(probeTimer);
+  $("offer").hidden = true;
+  Object.assign(current, { url, info: null, rows: [], jobs: {} });
+  $("url").value = url;
+  $("url").blur();
+  showError("home-error", "");
+  showError("pl-error", "");
+  $("pl-retry").hidden = true;
+  $("pl-body").hidden = true;
+  $("pl-title").textContent = "";
+  $("pl-title").className = "media-title skeleton ghost-title";
+  $("pl-cover").className = "thumb skeleton";
+  $("pl-cover").replaceChildren();
+  $("pl-ghost").replaceChildren(...Array.from({ length: 4 }, () =>
+    el("div", { class: "pl-row" }, el("i", { class: "skeleton" }), el("span", {}, el("i", { class: "skeleton" }), el("i", { class: "skeleton" })))));
+  $("pl-ghost").hidden = false;
+  $("pl-pills").replaceChildren();
+  $("pl-probe").hidden = false;
+  $("pl-cover").hidden = false;
+  const started = Date.now();
+  const tick = () => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    $("pl-msg").textContent = s < 15 ? "Reading the playlist…" : "YouTube is slow to answer, still trying…";
+    $("pl-time").textContent = `${s}s`;
+  };
+  tick();
+  probeTimer = setInterval(tick, 1000);
+  show("playlist");
+  playlistCover(url, token);
+  try {
+    const { playlist } = await api("POST", "playlist", { url });
+    if (token !== current.token) return;
+    renderPlaylist(playlist);
+  } catch (err) {
+    if (token !== current.token) return;
+    showError("pl-error", err.message);
+    $("pl-retry").hidden = false;
+    plTitle($("pl-title").textContent || "Playlist");
+    if (!$("pl-cover").querySelector("img")) $("pl-cover").hidden = true;
+  }
+  $("pl-ghost").hidden = true;
+  clearInterval(probeTimer);
+  $("pl-probe").hidden = true;
+}
+
+function plTitle(text) {
+  $("pl-title").className = "media-title";
+  $("pl-title").textContent = text;
+}
+function showCover(src) {
+  const img = el("img", { alt: "" });
+  img.addEventListener("load", () => $("pl-cover").classList.remove("skeleton"));
+  img.src = src;
+  $("pl-cover").replaceChildren(img);
+}
+/* The site names the playlist and its cover in about a second, long before the list is read. */
+async function playlistCover(url, token) {
+  try {
+    const { preview } = await api("POST", "preview", { url });
+    if (token !== current.token) return;
+    if (preview.title) plTitle(preview.title);
+    if (preview.thumbnail && !$("pl-cover").querySelector("img")) showCover(preview.thumbnail);
+  } catch {
+    /* the listing reports problems */
+  }
+}
+
+function renderPlaylist(list) {
+  folder = list.title;
+  plTitle(list.title);
+  if (!$("pl-cover").querySelector("img")) showCover(list.entries[0].thumbnail.replace("mqdefault", "hqdefault"));
+  const shown = list.entries.length;
+  $("pl-pills").replaceChildren(
+    ...[list.uploader, `${list.total} videos`, shown < list.total && `${shown} can be saved here`]
+      .filter(Boolean)
+      .map((t) => el("span", {}, t)),
+  );
+  current.rows = list.entries.map(playlistRow);
+  $("pl-items").replaceChildren(...current.rows.map((r) => r.node));
+  $("pl-body").hidden = false;
+  showQuality(quality);
+  refreshPlaylist();
+}
+
+function playlistRow(entry, i) {
+  const box = el("input", { type: "checkbox" });
+  box.checked = true;
+  box.addEventListener("change", refreshPlaylist);
+  const meta = el("small", { class: "mono" }, formatDuration(entry.duration));
+  const picture = el("img", { alt: "", loading: "lazy" });
+  const frame = el("i", { class: "pl-thumb skeleton" }, picture);
+  picture.addEventListener("load", () => frame.classList.remove("skeleton"));
+  picture.src = entry.thumbnail;
+  const node = el("label", { class: "pl-row" }, box, frame,
+    el("span", {}, el("b", {}, entry.title), meta));
+  const row = { id: `p${i}`, entry, box, node, job: null };
+  node.style.setProperty("--i", Math.min(i, 8)); // only the rows on screen arrive in turn
+  row.update = (job) => {
+    row.job = job;
+    meta.textContent = {
+      queued: "Waiting…",
+      downloading: `Downloading ${Math.round(job.percent || 0)}%`,
+      postprocessing: "Merging…",
+      saving: "Saving…",
+      completed: "Saved",
+      canceled: "Cancelled",
+      error: job.error || "Failed",
+    }[job.status];
+    meta.className = `mono ${job.status === "completed" ? "done" : job.status === "error" ? "bad" : ""}`;
+  };
+  return row;
+}
+
+/* Ticked videos that are neither saved nor on their way. */
+const waiting = () => current.rows.filter((r) => r.box.checked && !["completed", ...ACTIVE].includes(r.job?.status));
+const running = () => current.rows.filter((r) => ACTIVE.includes(r.job?.status));
+let queuing = false;
+function refreshPlaylist() {
+  const ticked = current.rows.filter((r) => r.box.checked).length;
+  const saved = current.rows.filter((r) => r.job?.status === "completed").length;
+  $("pl-count").textContent = `${ticked} of ${current.rows.length} selected${saved ? ` · ${saved} saved` : ""}`;
+  $("pl-toggle").textContent = ticked === current.rows.length ? "Select none" : "Select all";
+  const busy = running().length;
+  const next = waiting().length;
+  const go = $("pl-go");
+  go.disabled = queuing || (!busy && !next);
+  go.className = busy ? "btn danger wide" : "btn primary wide";
+  go.textContent = queuing ? "Adding to the queue…" : busy ? `Cancel ${busy} left` : next
+    ? `Download ${next} ${quality === "mp3" ? "MP3" : "video"}${next === 1 ? "" : "s"}` : ticked ? "All saved" : "Select videos";
+}
+
+const qualityButtons = [...document.querySelectorAll("[data-q]")];
+function showQuality(q) {
+  quality = q;
+  for (const b of qualityButtons) b.setAttribute("aria-pressed", String(b.dataset.q === q));
+  if (current.rows.length) refreshPlaylist();
+}
+qualityButtons.forEach((b) => b.addEventListener("click", () => showQuality(b.dataset.q)));
+$("pl-toggle").addEventListener("click", () => {
+  const all = current.rows.some((r) => !r.box.checked);
+  current.rows.forEach((r) => (r.box.checked = all));
+  refreshPlaylist();
+});
+$("pl-go").addEventListener("click", async () => {
+  showError("pl-error", "");
+  const busy = running();
+  const { jobs } = current; // stays with this playlist even if another link is opened meanwhile
+  const audio = quality === "mp3";
+  const choice = {
+    downloadType: audio ? "audio" : "video",
+    format: audio ? "mp3" : "mp4",
+    quality: audio ? "best" : quality,
+    formatId: "",
+    label: audio ? "MP3 Audio" : `${quality}p MP4`,
+    folder,
+  };
+  const chosen = waiting();
+  queuing = true;
+  refreshPlaylist();
+  try {
+    if (busy.length) await Promise.all(busy.map((r) => api("POST", `jobs/${r.job.id}/cancel`)));
+    else {
+      for (const r of chosen) {
+        const { job } = await api("POST", "jobs", { ...choice, url: r.entry.url, title: r.entry.title, thumbnail: r.entry.thumbnail });
+        jobs[r.id] = job.id;
+        r.update(job);
+      }
+    }
+  } catch (err) {
+    showError("pl-error", err.message);
+  }
+  queuing = false;
+  await pollJobs();
+  refreshPlaylist();
+});
+$("pl-back").addEventListener("click", () => window.onBack());
+$("pl-retry").addEventListener("click", () => openPlaylist(current.url));
+$("whole-list").addEventListener("click", () => openPlaylist(playlistOf(current.url).url));
+
 /* ── Jobs ── */
 function jobView(job) {
   const percent = job.status === "completed" ? 100 : Math.round(job.percent || 0);
@@ -654,6 +853,7 @@ async function pollJobs() {
     const job = byId.get(current.jobs[opt.id]);
     if (job) opt.update(job);
   }
+  if (view === "playlist" && current.rows.length) refreshPlaylist();
   const pending = jobs.filter((j) => ["queued", "downloading", "postprocessing", "saving", "error"].includes(j.status));
   const active = pending.filter((j) => j.status !== "error");
   // Each card exists once, so it is shown in whichever list is on screen.
@@ -680,7 +880,7 @@ async function loadHistory() {
   if (!items.length) {
     $("history").replaceChildren(
       el("div", { class: "card-surface empty" }, "Nothing saved yet. Paste a link and your files will show up here.",
-        el("button", { type: "button", class: "btn primary", onclick: () => show("home") }, "Paste a link")),
+        el("button", { type: "button", class: "btn primary", onclick: () => (leaveResult(), show("home")) }, "Paste a link")),
     );
     return;
   }
@@ -724,7 +924,7 @@ async function offerCopied() {
   const token = current.token;
   const { url } = await api("GET", "copied");
   // Dropped if another link was opened meanwhile, or this one is already on screen.
-  if (!url || token !== current.token || (view === "result" && url === current.url)) return;
+  if (!url || token !== current.token || (homeView !== "home" && (playlistOf(url)?.url ?? url) === current.url)) return;
   $("offer-url").textContent = url;
   $("offer").hidden = false;
 }
@@ -743,12 +943,12 @@ addEventListener("resize", () => {
 /* ── Start ── */
 function selectTab(index) {
   const tab = TABS[index];
-  if (view === "result") leaveResult();
-  if (view === tab) {
+  const target = tab === "home" ? homeView : tab;
+  if (view === target) {
     lens.go(index);
     markTab(index);
     window.scrollTo({ top: 0, behavior: "smooth" });
-  } else show(tab);
+  } else show(target);
 }
 
 (() => {
@@ -814,7 +1014,7 @@ function selectTab(index) {
     bar.classList.remove("held", "dragging");
     lens.hold(false);
     if (cancelled) {
-      const index = TABS.indexOf(view === "result" ? "home" : view);
+      const index = TABS.indexOf(isSubView() ? "home" : view);
       lens.go(index);
       markTab(index);
       return;

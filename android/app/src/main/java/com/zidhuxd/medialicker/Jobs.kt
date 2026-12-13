@@ -29,6 +29,7 @@ object Jobs {
         val label: String,
         @Volatile var title: String,
         val thumbnail: String,
+        val folder: String,
     ) {
         @Volatile var status = "queued" // queued|downloading|postprocessing|saving|completed|error|canceled
         @Volatile var percent = 0.0
@@ -83,6 +84,7 @@ object Jobs {
             label = body.optString("label").take(60),
             title = body.optString("title").take(200).ifEmpty { "Media" },
             thumbnail = body.optString("thumbnail").takeIf { it.startsWith("https://") }.orEmpty(),
+            folder = cleanName(body.optString("folder")).trim('.', ' ').take(60),
         )
         jobs[job.id] = job
         DownloadService.start(app)
@@ -114,7 +116,13 @@ object Jobs {
                     stillWanted = { job.status != "canceled" },
                 ) { line -> progress(job, line) }
             }
-            val info = YtDlp.infoFile(job.url)
+            var info = YtDlp.infoFile(job.url)
+            if (info == null && job.type != "thumbnail" && YtDlp.isYouTube(job.url)) {
+                // Playlist items arrive unread: the quick lookup saves the slow one inside the download.
+                runCatching { YtDlp.probe(job.url, dir) }
+                info = YtDlp.infoFile(job.url)
+                if (job.status == "canceled") return
+            }
             try {
                 run(info)
             } catch (e: IOException) {
@@ -182,17 +190,19 @@ object Jobs {
         else -> "application/octet-stream"
     }
 
+    private fun cleanName(text: String) = text.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]+"), "_")
+        .replace(Regex("\\s+"), " ").trim()
+
     /** Copies the finished file into the public Download/Media Licker folder. */
     private fun save(job: Job, file: File) {
         val ext = file.extension.lowercase()
         val mime = mimeOf(ext)
-        val name = (job.title.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]+"), "_")
-            .replace(Regex("\\s+"), " ").trim().take(96).ifEmpty { "media" }) + ".$ext"
+        val name = cleanName(job.title).take(96).ifEmpty { "media" } + ".$ext"
         val resolver = app.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Media Licker")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, listOfNotNull(Environment.DIRECTORY_DOWNLOADS, "Media Licker", job.folder.ifEmpty { null }).joinToString("/"))
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

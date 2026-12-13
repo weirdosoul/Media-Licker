@@ -116,6 +116,17 @@ class LocalServer(private val context: Context) {
                     dir.deleteRecursively()
                 }
             }
+            "POST playlist" -> {
+                if (!Engine.isReady()) throw IllegalStateException("Finish the setup first.")
+                val url = body.getString("url")
+                Jobs.requireWebUrl(url)
+                val dir = File(context.cacheDir, "probe-${UUID.randomUUID()}")
+                try {
+                    JSONObject().put("playlist", YtDlp.playlist(url, dir))
+                } finally {
+                    dir.deleteRecursively()
+                }
+            }
             "GET jobs" -> JSONObject().put("jobs", Jobs.list())
             "POST jobs" -> JSONObject().put("job", Jobs.create(body).json())
             "POST jobs/cancel" -> JSONObject().also { Jobs.cancel(id) }

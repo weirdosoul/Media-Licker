@@ -52,7 +52,7 @@
 
   <!-- Qualities for one link -->
   <section class="view" id="view-result" hidden>
-    <button type="button" class="btn small" id="back">← New link</button>
+    <button type="button" class="btn small back" id="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>New link</span></button>
     <article class="media">
       <div class="thumb" id="thumb"></div>
       <h2 class="media-title" id="title"></h2>
@@ -64,12 +64,42 @@
     </div>
     <p class="error" id="result-error" hidden></p>
     <button type="button" class="btn small" id="retry" hidden>Retry</button>
+    <button type="button" class="btn wide" id="whole-list" hidden>Download the whole playlist</button>
     <div class="kinds" id="kinds" role="group" aria-label="Show" hidden>
       <button type="button" data-kind="all">All</button>
       <button type="button" data-kind="video">Video</button>
       <button type="button" data-kind="audio">Audio</button>
     </div>
     <div class="qualities card-surface" id="qualities" aria-label="Available qualities"></div>
+  </section>
+
+  <!-- Every video of one playlist -->
+  <section class="view" id="view-playlist" hidden>
+    <button type="button" class="btn small back" id="pl-back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>New link</span></button>
+    <div class="thumb skeleton" id="pl-cover"></div>
+    <h2 class="media-title" id="pl-title"></h2>
+    <div class="pills mono" id="pl-pills"></div>
+    <div class="probe" id="pl-probe" role="status" hidden>
+      <span class="spinner" aria-hidden="true"></span><span id="pl-msg"></span><span class="mono" id="pl-time"></span>
+    </div>
+    <div class="card-surface" id="pl-ghost" aria-hidden="true" hidden></div>
+    <p class="error" id="pl-error" hidden></p>
+    <button type="button" class="btn small" id="pl-retry" hidden>Retry</button>
+    <div id="pl-body" hidden>
+      <div class="kinds five" id="pl-quality" role="group" aria-label="Quality">
+        <button type="button" data-q="1080">1080p</button>
+        <button type="button" data-q="720">720p</button>
+        <button type="button" data-q="480">480p</button>
+        <button type="button" data-q="360">360p</button>
+        <button type="button" data-q="mp3">MP3</button>
+      </div>
+      <div class="pl-tools">
+        <span class="mono" id="pl-count"></span>
+        <button type="button" class="btn small" id="pl-toggle"></button>
+      </div>
+      <div class="card-surface" id="pl-items"></div>
+      <div class="pl-bar"><button type="button" class="btn primary wide" id="pl-go"></button></div>
+    </div>
   </section>
 
   <!-- Saved files -->
@@ -89,8 +119,27 @@
       <ul class="parts versions" id="versions"></ul>
       <button type="button" class="btn primary wide" id="check">Check for updates</button>
       <button type="button" class="btn primary wide" id="get-app" hidden></button>
-      <button type="button" class="btn wide" id="update" hidden>Update yt-dlp</button>
       <p class="fine" id="update-note">If a link stops working, check here first.</p>
+    </div>
+    <div class="card-surface engine sites">
+      <h2>Supported sites</h2>
+      <ul>
+        <li><i><img src="sites/youtube.svg" alt="" width="22" height="22"></i><span>YouTube</span></li>
+        <li><i><img src="sites/instagram.svg" alt="" width="22" height="22"></i><span>Instagram</span></li>
+        <li><i><img src="sites/facebook.svg" alt="" width="22" height="22"></i><span>Facebook</span></li>
+        <li><i><img src="sites/tiktok.svg" alt="" width="22" height="22"></i><span>TikTok</span></li>
+        <li><i><img src="sites/x.svg" alt="" width="22" height="22"></i><span>X (Twitter)</span></li>
+        <li><i><img src="sites/reddit.svg" alt="" width="22" height="22"></i><span>Reddit</span></li>
+        <li><i><img src="sites/vimeo.svg" alt="" width="22" height="22"></i><span>Vimeo</span></li>
+        <li><i><img src="sites/soundcloud.svg" alt="" width="22" height="22"></i><span>SoundCloud</span></li>
+        <li><i><img src="sites/twitch.svg" alt="" width="22" height="22"></i><span>Twitch</span></li>
+        <li><i><img src="sites/pinterest.svg" alt="" width="22" height="22"></i><span>Pinterest</span></li>
+        <li><i><img src="sites/linkedin.svg" alt="" width="22" height="22"></i><span>LinkedIn</span></li>
+        <li><i><img src="sites/tumblr.svg" alt="" width="22" height="22"></i><span>Tumblr</span></li>
+        <li><i><img src="sites/bluesky.svg" alt="" width="22" height="22"></i><span>Bluesky</span></li>
+        <li><i><img src="sites/telegram.svg" alt="" width="22" height="22"></i><span>Telegram</span></li>
+      </ul>
+      <p class="fine">And 1,000+ more through yt-dlp. Private and sign-in-only posts can't be saved.</p>
     </div>
     <img class="hero-mark" src="logo-mark.svg" alt="" width="114" height="80">
     <h2>Media Licker</h2>

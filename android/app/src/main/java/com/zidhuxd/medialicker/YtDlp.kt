@@ -115,7 +115,10 @@ object YtDlp {
         }
         if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
             run.kill()
-            throw IOException("Download timed out. Try a lower quality or a shorter clip.")
+            throw IOException(
+                if ("--dump-single-json" in args) "The site took too long to answer. Try again."
+                else "Download timed out. Try a lower quality or a shorter clip.",
+            )
         }
         outReader.join(5_000)
         errReader.join(5_000)
@@ -186,6 +189,8 @@ object YtDlp {
         val args = listOf("--dump-single-json", "--skip-download", "--", url)
         fun last(out: String) = out.trim().lineSequence().last()
         if (YOUTUBE.containsMatchIn(url)) {
+            // A YouTube link that turns out to be a list is only named, never read video by video.
+            val args = listOf("--flat-playlist") + args
             val quick = runCatching { execute(QUICK_YOUTUBE + args, workDir, 30) }.getOrNull()
             if (quick?.first == 0) {
                 val line = last(quick.second)
@@ -195,7 +200,7 @@ object YtDlp {
                     val f = formats.getJSONObject(it)
                     f.optString("acodec") == "none" && f.optString("vcodec") !in listOf("", "none")
                 }
-                if (complete) return line
+                if (complete || JSONObject(line).optString("_type") == "playlist") return line
             }
         }
         return last(executeWithFallback(args, workDir, 90))
@@ -210,12 +215,57 @@ object YtDlp {
         probes.remove(url)?.info?.delete()
     }
 
+    fun isYouTube(url: String) = YOUTUBE.containsMatchIn(url)
+
+    private const val PLAYLIST_LIMIT = 200
+
+    private val playlists = ConcurrentHashMap<String, Pair<Long, String>>()
+
+    /** The videos of a playlist, without opening each one. Opening it again within minutes is instant. */
+    fun playlist(url: String, workDir: File): JSONObject {
+        playlists[url]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }
+            ?.let { return JSONObject(it.second) }
+        val out = executeWithFallback(
+            listOf("--yes-playlist", "--flat-playlist", "--playlist-end", "$PLAYLIST_LIMIT",
+                "--dump-single-json", "--", url),
+            workDir, 120,
+        )
+        val info = JSONObject(out.trim().lineSequence().last())
+        val source = info.optJSONArray("entries") ?: throw IOException("No playlist was found at that link.")
+        val entries = JSONArray()
+        for (i in 0 until source.length()) {
+            val e = source.optJSONObject(i) ?: continue
+            val id = e.optString("id")
+            val title = e.optString("title")
+            // Removed, private and live entries cannot be saved.
+            if (id.isEmpty() || title == "[Private video]" || title == "[Deleted video]") continue
+            if (e.optString("live_status") in listOf("is_live", "is_upcoming")) continue
+            entries.put(JSONObject().apply {
+                put("url", "https://www.youtube.com/watch?v=$id")
+                put("title", title.ifEmpty { id })
+                put("thumbnail", "https://i.ytimg.com/vi/$id/mqdefault.jpg")
+                if (!e.isNull("duration")) put("duration", e.optDouble("duration"))
+            })
+        }
+        if (entries.length() == 0) throw IOException("That playlist has no videos that can be saved.")
+        val list = JSONObject()
+            .put("title", info.optString("title").ifEmpty { "Playlist" })
+            .put("uploader", if (info.isNull("uploader")) "" else info.optString("uploader"))
+            .put("total", maxOf(info.optInt("playlist_count"), entries.length()))
+            .put("entries", entries)
+        playlists[url] = System.currentTimeMillis() to list.toString()
+        return list
+    }
+
     /** `yt-dlp -J`, trimmed to the fields the quality list needs. */
     fun probe(url: String, workDir: File): JSONObject {
         recent(url)?.let { return JSONObject(it.result) }
         val line = lookup(url, workDir)
         val info = JSONObject(line)
         if (info.optBoolean("is_live")) throw IOException("Live streams are not supported.")
+        if (isYouTube(url) && info.optString("_type") == "playlist") {
+            throw IOException("That link is a list of videos. Paste its playlist link, or the link of one video.")
+        }
 
         val formats = JSONArray()
         val source = info.optJSONArray("formats") ?: JSONArray()

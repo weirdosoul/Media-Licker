@@ -65,7 +65,12 @@ Media Licker as a small (about 5 MB) Android app. The whole downloader runs on y
 
 **[Download the latest APK](https://github.com/zidhuxdev/Media-Licker/releases/latest)**. It needs Android 10 or newer on a 64-bit ARM phone.
 
-1. Open the downloaded `.apk` on your phone. Android will ask you to allow installs from your browser or file manager.
+- **YouTube playlists:** pick the videos and one quality (1080p to 360p, or MP3). Up to 200 videos, saved in a folder named after the playlist.
+- **Share to save:** share a link from another app, or copy one and open Media Licker.
+- **Instant previews:** the title and cover show first, while the rest loads.
+- **Supported sites:** YouTube, Instagram, Facebook, TikTok, X, Reddit, Vimeo, SoundCloud, Twitch, Pinterest, LinkedIn, Tumblr, Bluesky, Telegram and many more through yt-dlp. Private and sign-in-only posts cannot be saved.
+
+1. Open the downloaded `.apk` on your phone. Android will ask you to allow installs from your browser or file manager. A browser may warn that the file might be harmful, as it can for any app from outside Google Play. You can check the file against the SHA-256 in the release notes.
 2. If Play Protect offers to scan the app, let it. The app is not on Google Play, so Android may not know it yet.
 3. On first launch, tap **Download and set up** (about 26 MB: Python and yt-dlp, both checked by SHA-256).
 4. Paste a link, or use **Share** in another app and pick Media Licker. Files are saved to `Download/Media Licker`.
