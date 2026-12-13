@@ -19,6 +19,7 @@ import android.window.OnBackInvokedDispatcher
 class MainActivity : Activity() {
     companion object {
         const val ACTION_FILES = "com.zidhuxd.medialicker.FILES"
+        private const val PICK_FOLDER = 2
     }
 
     private lateinit var web: WebView
@@ -68,7 +69,20 @@ class MainActivity : Activity() {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
             }
         }
+        server.pickFolder = {
+            runOnUiThread {
+                runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER) }
+            }
+        }
         web.loadUrl("${server.origin}/#t=${server.token}")
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val tree = data?.data
+        if (requestCode != PICK_FOLDER || resultCode != RESULT_OK || tree == null) return
+        runCatching { Folder.choose(this, tree) }
+        web.evaluateJavascript("window.onFolder && window.onFolder()", null)
     }
 
     override fun onResume() {
@@ -112,6 +126,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() = back()
 
     override fun onDestroy() {
+        server.pickFolder = null
         web.destroy()
         super.onDestroy()
     }

@@ -35,7 +35,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 /**
- * "Share → Media Licker" from another app: a small sheet over that app to pick a quality. The
+ * "Share → Licker" from another app: a small sheet over that app to pick a quality. The
  * download then runs in the background with a notification, and the app never has to open.
  */
 class ShareActivity : Activity() {
@@ -120,7 +120,7 @@ class ShareActivity : Activity() {
             paintChips()
             sheet.addView(bar, row(18))
             sheet.addView(button("Download", primary = true) { ask(choices[chosen]) }, row(14))
-            sheet.addView(button(if (list != null) "Open the whole playlist" else "Open in Media Licker", primary = false) {
+            sheet.addView(button(if (list != null) "Open the whole playlist" else "Open in Licker", primary = false) {
                 openApp(if (list != null) "https://www.youtube.com/playlist?list=$list" else url)
             }, row(8))
         }

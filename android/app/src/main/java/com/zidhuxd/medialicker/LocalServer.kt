@@ -40,6 +40,8 @@ class LocalServer(private val context: Context) {
     val sharedLink = AtomicReference<String?>(null)
     /** Set when the app is opened from a download notification: the page goes to Files. */
     val openFiles = AtomicBoolean(false)
+    /** Set while the main screen is there to show the system folder picker. */
+    @Volatile var pickFolder: (() -> Unit)? = null
 
     /**
      * A link on the clipboard that hasn't been offered yet, or null. Android only lets the app in
@@ -130,6 +132,12 @@ class LocalServer(private val context: Context) {
                     dir.deleteRecursively()
                 }
             }
+            "GET folder" -> folder()
+            "POST folder" -> {
+                if (id == "reset") Folder.reset(context)
+                else (pickFolder ?: throw IllegalStateException("Open the app to choose a folder.")).invoke()
+                folder()
+            }
             "GET jobs" -> JSONObject().put("jobs", Jobs.list())
             "POST jobs" -> JSONObject().put("job", Jobs.create(body).json())
             "POST jobs/cancel" -> JSONObject().also { if (id == "all") Jobs.cancelAll() else Jobs.cancel(id) }
@@ -154,21 +162,23 @@ class LocalServer(private val context: Context) {
             "POST share-app" -> {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(
                     Intent.EXTRA_TEXT,
-                    "Media Licker: save videos and MP3s right on your phone. No ads, no login.\n" +
+                    "Licker: save videos and MP3s right on your phone. No ads, no login.\n" +
                         "https://github.com/zidhuxdev/Media-Licker",
                 )
-                launch(Intent.createChooser(send, "Share Media Licker"))
+                launch(Intent.createChooser(send, "Share Licker"))
                 JSONObject()
             }
             else -> throw IllegalArgumentException("Unknown request.")
         }
     }
 
+    private fun folder() = JSONObject().put("name", Folder.label(context)).put("custom", Folder.tree(context) != null)
+
     private fun openFile(id: String, share: Boolean): JSONObject {
         val (uri, mime) = Jobs.saved(id) ?: throw IllegalStateException("That file was moved or deleted.")
         val intent = if (share) {
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-            send.clipData = ClipData.newUri(context.contentResolver, "Media Licker file", uri)
+            send.clipData = ClipData.newUri(context.contentResolver, "Licker file", uri)
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             Intent.createChooser(send, "Share file")
         } else {

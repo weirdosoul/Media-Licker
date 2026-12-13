@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,7 +95,7 @@ object Jobs {
         val all = synchronized(batch) { batch.filter { it.status != "canceled" } }
         val active = all.filter { it.active }
         val now = active.firstOrNull { it.status != "queued" } ?: active.firstOrNull()
-            ?: return Progress("Media Licker", "Finishing…", 0)
+            ?: return Progress("Licker", "Finishing…", 0)
         val percent = now.percent.toInt()
         val speed = if (now.speed > 0) " · %.1f MB/s".format(now.speed / 1048576.0) else ""
         val title = if (all.size == 1) now.title else "Downloading ${all.size - active.size + 1} of ${all.size}"
@@ -349,29 +350,15 @@ object Jobs {
     private fun cleanName(text: String) = text.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]+"), "_")
         .replace(Regex("\\s+"), " ").trim()
 
-    /** Copies the finished file into the public Download/Media Licker folder. */
+    /** Copies the finished file into the chosen folder, or Download/Licker if that one fails. */
     private fun save(job: Job, file: File): Pair<Uri, String> {
         val ext = file.extension.lowercase()
         val mime = mimeOf(ext)
         val name = cleanName(job.title).take(96).ifEmpty { "media" } + ".$ext"
-        val resolver = app.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, listOfNotNull(Environment.DIRECTORY_DOWNLOADS, "Media Licker", job.folder.ifEmpty { null }).joinToString("/"))
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IOException("Could not create the file in Downloads.")
-        try {
-            resolver.openOutputStream(uri).use { out ->
-                file.inputStream().use { it.copyTo(out ?: throw IOException("Could not write the file.")) }
-            }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
-        }
+        val uri = Folder.tree(app)?.let { tree ->
+            // A folder that has gone, or a card pulled out, must not lose a finished download.
+            runCatching { saveToFolder(tree, job.folder, name, mime, file) }.getOrNull()
+        } ?: saveToDownloads(job.folder, name, mime, file)
         addHistory(
             JSONObject()
                 .put("id", job.id).put("title", job.title).put("label", job.label).put("type", job.type)
@@ -379,6 +366,44 @@ object Jobs {
                 .put("size", file.length()).put("time", System.currentTimeMillis()),
         )
         return uri to mime
+    }
+
+    private fun write(uri: Uri, file: File) {
+        app.contentResolver.openOutputStream(uri).use { out ->
+            file.inputStream().use { it.copyTo(out ?: throw IOException("Could not write the file.")) }
+        }
+    }
+
+    private fun saveToFolder(tree: Uri, subfolder: String, name: String, mime: String, file: File): Uri {
+        val uri = Folder.create(app, tree, subfolder, name, mime)
+        try {
+            write(uri, file)
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(app.contentResolver, uri) }
+            throw e
+        }
+        return uri
+    }
+
+    private fun saveToDownloads(subfolder: String, name: String, mime: String, file: File): Uri {
+        val resolver = app.contentResolver
+        val path = listOfNotNull(Environment.DIRECTORY_DOWNLOADS, Folder.DEFAULT, subfolder.ifEmpty { null })
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, path.joinToString("/"))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Could not create the file in Downloads.")
+        try {
+            write(uri, file)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return uri
     }
 
     private fun prefs() = app.getSharedPreferences("history", Context.MODE_PRIVATE)

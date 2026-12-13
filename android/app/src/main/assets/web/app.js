@@ -218,6 +218,7 @@ function show(name) {
   if (returning && name === "playlist" && current.rows.length) refreshPlaylist();
   if (name === "saved") loadHistory();
   if (name === "about") loadVersions();
+  if (name === "saved" || name === "about") loadFolder();
 }
 /* Android back button: returns true when the page used it. */
 window.onBack = () => {
@@ -274,6 +275,15 @@ $("setup-go").addEventListener("click", async () => {
 });
 
 /* ── Settings ── */
+function showFolder({ name, custom }) {
+  $("folder-name").textContent = name;
+  $("folder-hint").textContent = name;
+  $("folder-reset").hidden = !custom;
+}
+const loadFolder = async () => showFolder(await api("GET", "folder"));
+window.onFolder = loadFolder; // the system picker has closed
+$("folder-pick").addEventListener("click", () => api("POST", "folder/pick"));
+$("folder-reset").addEventListener("click", async () => showFolder(await api("POST", "folder/reset")));
 let updating = false;
 let latest = null; // result of the last check for updates
 let shownVersions = "";
@@ -284,11 +294,11 @@ function renderVersions(s) {
   const working = s.phase === "working";
   const app = latest?.app;
   $("versions").replaceChildren(
-    el("li", {}, el("span", {}, "Media Licker", el("small", {}, s.appVersion)),
+    el("li", {}, el("span", {}, "Licker", el("small", {}, s.appVersion)),
       el("b", app && !app.newer ? { class: "ok" } : {}, app ? (app.newer ? `${app.latest} available` : "Up to date") : "")),
   );
   $("get-app").hidden = !latest?.app.newer;
-  $("get-app").textContent = latest?.app.newer ? `Get Media Licker ${latest.app.latest}` : "";
+  $("get-app").textContent = latest?.app.newer ? `Get Licker ${latest.app.latest}` : "";
   if (updating && !working) {
     updating = false;
     if (s.phase !== "error") latest.ytdlp.newer = false;
@@ -782,7 +792,7 @@ function jobView(job) {
     downloading: "Downloading…",
     postprocessing: "Merging on your phone…",
     saving: "Saving to Downloads…",
-    completed: "Saved to Download/Media Licker",
+    completed: "Saved to your phone",
     canceled: "Cancelled",
     error: "Download stopped",
   }[job.status];

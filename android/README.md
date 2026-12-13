@@ -1,14 +1,14 @@
-# Media Licker for Android
+# Licker for Android
 
 The Media Licker web interface as a small Android app. Everything runs on the phone: the app
 starts its own server on `127.0.0.1`, runs `yt-dlp` there and saves into
-`Download/Media Licker`. No login, no tracking, no Railway or Cloudflare.
+`Download/Licker`. No login, no tracking, no Railway or Cloudflare.
 
 Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 
 ## What it does
 
-- Paste a link, or use **Share** in another app and pick Media Licker. Sharing opens a small
+- Paste a link, or use **Share** in another app and pick Licker. Sharing opens a small
   sheet over that app: pick a quality, tap **Download** and carry on.
 - The title and thumbnail appear first, while yt-dlp is still reading the qualities.
 - Open the app with a link copied and it asks whether to download from it. Each copy is asked about once.
@@ -23,7 +23,8 @@ Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 - If YouTube asks for a bot check, the queue pauses and tries again, for up to about an hour.
 - **Files** shows what is downloading and what is saved, with open, share and remove.
 - Switching tabs keeps the video or playlist you opened, until you tap **New link**.
-- **Settings** lists the supported sites.
+- **Settings** picks the download folder (the default is `Download/Licker`) and lists the supported
+  sites.
 
 Needs Android 10 or newer on a 64-bit ARM phone.
 

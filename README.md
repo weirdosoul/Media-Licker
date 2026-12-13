@@ -61,7 +61,7 @@ npm run local
 
 ## Android app
 
-Media Licker as a small (about 5 MB) Android app. The whole downloader runs on your phone: no login, no tracking and no server of ours.
+**Licker** is Media Licker as a small (about 5 MB) Android app. The whole downloader runs on your phone: no login, no tracking and no server of ours.
 
 **[Download the latest APK](https://github.com/zidhuxdev/Media-Licker/releases/latest)**. It needs Android 10 or newer on a 64-bit ARM phone.
 
@@ -70,13 +70,14 @@ Media Licker as a small (about 5 MB) Android app. The whole downloader runs on y
 - **Progress in the notification**, and one "All downloads complete" when a queue of several ends.
 - **Files page:** what is downloading and what is saved, with **Cancel all** for a long queue.
 - **Flaky connections:** a download that drops waits, then carries on from where it stopped.
+- **Your folder:** files go to `Download/Licker`, or any folder you pick in Settings.
 - **Instant previews:** the title and cover show first, while the rest loads.
 - **Supported sites:** YouTube, Instagram, Facebook, TikTok, X, Reddit, Vimeo, SoundCloud, Twitch, Pinterest, LinkedIn, Tumblr, Bluesky, Telegram and many more through yt-dlp. Private and sign-in-only posts cannot be saved.
 
 1. Open the downloaded `.apk` on your phone. Android will ask you to allow installs from your browser or file manager. A browser may warn that the file might be harmful, as it can for any app from outside Google Play. You can check the file against the SHA-256 in the release notes.
 2. If Play Protect offers to scan the app, let it. The app is not on Google Play, so Android may not know it yet.
 3. On first launch, tap **Download and set up** (about 26 MB: Python and yt-dlp, both checked by SHA-256).
-4. Paste a link, or use **Share** in another app and pick Media Licker. Files are saved to `Download/Media Licker`.
+4. Paste a link, or use **Share** in another app and pick Licker. Files are saved to `Download/Licker`, or to the folder you choose in Settings.
 
 Some sites, YouTube in particular, may refuse a connection or ask for a bot check. The app cannot sign in, so those links fail until the site lets the connection through.
 
