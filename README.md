@@ -65,10 +65,13 @@ npm run local
 
 **[Download the latest APK](https://github.com/zidhuxdev/Media-Licker/releases/latest)**. It needs Android 10 or newer on a 64-bit ARM phone.
 
-- **YouTube playlists:** pick the videos and one quality (1080p to 360p, or MP3). Up to 200 videos, saved in a folder named after the playlist.
-- **Share to save:** share a link from another app and a small sheet opens over it: pick a quality, tap Download and carry on. Or copy a link and open Media Licker.
+- **YouTube playlists:** pick the videos and one quality (1080p to 360p, or MP3). Up to 200 videos, saved in a folder named after the playlist. Videos you already saved are skipped, and you are warned if the phone is short of space.
+- **Share to save:** share a link from another app and a small sheet opens over it with every quality and its size, or a whole playlist in one tap. Or copy a link and open Media Licker.
+- **Clip a part:** optionally enter a start and end time to keep only that section.
+- **Built-in player:** play saved videos and music without leaving the app.
 - **Progress in the notification**, and one "All downloads complete" when a queue of several ends.
-- **Files page:** what is downloading and what is saved, with **Cancel all** for a long queue.
+- **Files page:** what is downloading and what is saved, with search, sorting, **Delete** and **Cancel all** for a long queue.
+- **Parallel downloads:** choose 1 to 5 at a time in Settings.
 - **Flaky connections:** a download that drops waits, then carries on from where it stopped.
 - **Your folder:** files go to `Download/Licker`, or any folder you pick in Settings.
 - **Instant previews:** the title and cover show first, while the rest loads.

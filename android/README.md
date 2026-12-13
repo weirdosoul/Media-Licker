@@ -1,4 +1,4 @@
-# Licker for Android
+# Media Licker for Android
 
 The Media Licker web interface as a small Android app. Everything runs on the phone: the app
 starts its own server on `127.0.0.1`, runs `yt-dlp` there and saves into
@@ -9,7 +9,8 @@ Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 ## What it does
 
 - Paste a link, or use **Share** in another app and pick Licker. Sharing opens a small
-  sheet over that app: pick a quality, tap **Download** and carry on.
+  sheet over that app listing MP3 and every resolution with its size: pick one, tap
+  **Download** and carry on.
 - The title and thumbnail appear first, while yt-dlp is still reading the qualities.
 - Open the app with a link copied and it asks whether to download from it. Each copy is asked about once.
 - Every quality the source has up to 4K, MP3 audio and the thumbnail.
@@ -23,6 +24,11 @@ Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 - If YouTube asks for a bot check, the queue pauses and tries again, for up to about an hour.
 - **Files** shows what is downloading and what is saved, with open, share and remove.
 - Switching tabs keeps the video or playlist you opened, until you tap **New link**.
+- **Settings** sets how many downloads run at once (1 to 5, normally 2).
+- A shared playlist can be downloaded whole from the sheet. Videos already saved at that
+  quality are skipped, and the app warns when the rest will not fit.
+- **Clip a part** (optional) saves only the time you type, such as 0:30 to 1:00.
+- **Files** plays videos and music inside the app, and can search, sort and delete them.
 - **Settings** picks the download folder (the default is `Download/Licker`) and lists the supported
   sites.
 
@@ -76,6 +82,9 @@ keyPassword=...
 | `app/src/main/assets/web` | The interface (HTML, CSS, JavaScript, fonts) |
 | `.../LocalServer.kt` | On-device server and its API |
 | `.../ShareActivity.kt` | The sheet shown when a link is shared |
+| `.../Qualities.kt` | Resolutions and sizes for that sheet |
+| `.../Clip.kt` | The times of a clip |
+| `.../PlayerActivity.kt` | The built-in video and music player |
 | `.../Engine.kt` | First-launch download and verification |
 | `.../YtDlp.kt`, `Jobs.kt` | Format selection, queue, saving to Downloads |
 | `.../Preview.kt`, `Updates.kt` | Instant link preview, update check |

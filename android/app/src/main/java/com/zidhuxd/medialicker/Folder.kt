@@ -20,8 +20,6 @@ object Folder {
         prefs(context).edit().putString("tree", tree.toString()).apply()
     }
 
-    fun reset(context: Context) = prefs(context).edit().remove("tree").apply()
-
     /** The picked folder, or null when there is none or it can no longer be written to. */
     fun tree(context: Context): Uri? {
         val tree = prefs(context).getString("tree", null)?.let(Uri::parse) ?: return null

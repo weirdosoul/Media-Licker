@@ -215,9 +215,10 @@ function show(name) {
   }
   window.scrollTo(0, returning ? homeScroll : 0);
   if (tab === "home") pollJobs();
-  if (returning && name === "playlist" && current.rows.length) refreshPlaylist();
+  if (returning && name === "playlist" && current.rows.length) checkSaved();
   if (name === "saved") loadHistory();
   if (name === "about") loadVersions();
+  if (name === "about") loadParallel();
   if (name === "saved" || name === "about") loadFolder();
 }
 /* Android back button: returns true when the page used it. */
@@ -275,15 +276,20 @@ $("setup-go").addEventListener("click", async () => {
 });
 
 /* ── Settings ── */
-function showFolder({ name, custom }) {
+function showFolder({ name }) {
   $("folder-name").textContent = name;
   $("folder-hint").textContent = name;
-  $("folder-reset").hidden = !custom;
 }
 const loadFolder = async () => showFolder(await api("GET", "folder"));
 window.onFolder = loadFolder; // the system picker has closed
 $("folder-pick").addEventListener("click", () => api("POST", "folder/pick"));
-$("folder-reset").addEventListener("click", async () => showFolder(await api("POST", "folder/reset")));
+
+const parallelButtons = [...$("parallel").children];
+const showParallel = ({ count }) =>
+  parallelButtons.forEach((b, i) => b.setAttribute("aria-pressed", String(i + 1 === count)));
+const loadParallel = async () => showParallel(await api("GET", "parallel"));
+parallelButtons.forEach((b, i) =>
+  b.addEventListener("click", async () => showParallel(await api("POST", "parallel", { count: i + 1 }))));
 let updating = false;
 let latest = null; // result of the last check for updates
 let shownVersions = "";
@@ -294,11 +300,11 @@ function renderVersions(s) {
   const working = s.phase === "working";
   const app = latest?.app;
   $("versions").replaceChildren(
-    el("li", {}, el("span", {}, "Licker", el("small", {}, s.appVersion)),
+    el("li", {}, el("span", {}, "Media Licker", el("small", {}, s.appVersion)),
       el("b", app && !app.newer ? { class: "ok" } : {}, app ? (app.newer ? `${app.latest} available` : "Up to date") : "")),
   );
   $("get-app").hidden = !latest?.app.newer;
-  $("get-app").textContent = latest?.app.newer ? `Get Licker ${latest.app.latest}` : "";
+  $("get-app").textContent = latest?.app.newer ? `Get Media Licker ${latest.app.latest}` : "";
   if (updating && !working) {
     updating = false;
     if (s.phase !== "error") latest.ytdlp.newer = false;
@@ -409,7 +415,7 @@ async function openLink(url) {
   showError("result-error", "");
   $("retry").hidden = true;
   $("qualities").replaceChildren();
-  $("kinds").hidden = true;
+  $("kinds").hidden = $("clip").hidden = true;
   $("pills").replaceChildren();
   $("title").textContent = url;
   $("thumb").className = "thumb skeleton";
@@ -492,7 +498,41 @@ function renderResult(info) {
   );
   $("qualities").replaceChildren(...rows.map(qualityRow));
   $("kinds").hidden = false;
+  $("clip").hidden = false;
+  $("clip").open = false;
+  $("clip-start").value = $("clip-end").value = "";
   showKind("all");
+}
+
+/* ── Clip a part ── Same reading of times as Clip.kt. */
+function parseTime(text) {
+  const parts = text.split(/[:.]/);
+  if (parts.length > 3 || !parts.every((p) => /^\d{1,5}$/.test(p))) return null;
+  return parts.reduce((total, p) => total * 60 + Number(p), 0);
+}
+function readClip(duration) {
+  const from = $("clip-start").value.trim();
+  const to = $("clip-end").value.trim();
+  if (!from && !to) return {};
+  const start = from ? parseTime(from) : 0;
+  if (start === null) throw new Error("Write the start like 1:30.");
+  let end = to ? parseTime(to) : duration || undefined;
+  if (end === null) throw new Error("Write the end like 1:30.");
+  if (duration) {
+    if (start >= duration) throw new Error(`The video is only ${formatDuration(duration)} long.`);
+    end = Math.min(end, Math.floor(duration));
+  }
+  if (end <= start) throw new Error("The clip must end after it starts.");
+  return { clipStart: start, clipEnd: end };
+}
+/* New times make the rows offer a new download. */
+for (const id of ["clip-start", "clip-end"]) {
+  $(id).addEventListener("input", () => {
+    showError("result-error", "");
+    current.jobs = {};
+    $("qualities").replaceChildren(...current.rows.map(qualityRow));
+    showKind(kindButtons.find((b) => b.getAttribute("aria-pressed") === "true")?.dataset.kind || "all");
+  });
 }
 
 /* All, only video or only audio. Rows are hidden, not rebuilt, so progress bars carry on. */
@@ -572,7 +612,9 @@ function qualityRow(opt, i) {
         await api("POST", `history/${job.id}/open`);
       } else {
         action.disabled = true;
+        const clip = opt.downloadType === "thumbnail" ? {} : readClip(current.info.duration);
         const { job: created } = await api("POST", "jobs", {
+          ...clip,
           url: current.url,
           downloadType: opt.downloadType,
           format: opt.format,
@@ -681,13 +723,41 @@ function renderPlaylist(list) {
   $("pl-items").replaceChildren(...current.rows.map((r) => r.node));
   $("pl-body").hidden = false;
   showQuality(quality);
+}
+
+const plLabel = () => (quality === "mp3" ? "MP3 Audio" : `${quality}p MP4`);
+let plan = { ready: false, rate: 0, free: 0 };
+let anyway = false; // a second tap downloads more than the phone has room for
+/* Which of these are already on the phone at this quality, and how much room is left. */
+async function checkSaved() {
+  const { rows } = current;
+  const label = plLabel();
+  plan.ready = false;
+  refreshPlaylist();
+  try {
+    const answer = await api("POST", "plan", { urls: rows.map((r) => r.entry.url), label });
+    if (rows !== current.rows || label !== plLabel()) return;
+    plan = { ...answer, ready: true };
+    rows.forEach((row, i) => {
+      if (answer.have[i] === row.have) return;
+      row.have = answer.have[i];
+      row.box.checked = !row.have; // only new videos are fetched; tick one to save it again
+      if (!row.job) row.paint();
+    });
+  } catch (err) {
+    showError("pl-error", err.message);
+    plan = { ready: true, rate: 0, free: 0 };
+  }
   refreshPlaylist();
 }
 
 function playlistRow(entry, i) {
   const box = el("input", { type: "checkbox" });
   box.checked = true;
-  box.addEventListener("change", refreshPlaylist);
+  box.addEventListener("change", () => {
+    anyway = false;
+    refreshPlaylist();
+  });
   const meta = el("small", { class: "mono" }, formatDuration(entry.duration));
   const picture = el("img", { alt: "", loading: "lazy" });
   const frame = el("i", { class: "pl-thumb skeleton" }, picture);
@@ -695,7 +765,11 @@ function playlistRow(entry, i) {
   picture.src = entry.thumbnail;
   const node = el("label", { class: "pl-row" }, box, frame,
     el("span", {}, el("b", {}, entry.title), meta));
-  const row = { id: `p${i}`, entry, box, node, job: null };
+  const row = { id: `p${i}`, entry, box, node, job: null, have: false };
+  row.paint = () => {
+    meta.textContent = row.have ? "Already saved" : formatDuration(entry.duration);
+    meta.className = `mono ${row.have ? "done" : ""}`;
+  };
   node.style.setProperty("--i", Math.min(i, 8)); // only the rows on screen arrive in turn
   row.update = (job) => {
     row.job = job;
@@ -720,42 +794,68 @@ const running = () => current.rows.filter((r) => ACTIVE.includes(r.job?.status))
 let queuing = false;
 function refreshPlaylist() {
   const ticked = current.rows.filter((r) => r.box.checked).length;
+  const fresh = current.rows.filter((r) => !r.have).length;
   const saved = current.rows.filter((r) => r.job?.status === "completed").length;
   $("pl-count").textContent = `${ticked} of ${current.rows.length} selected${saved ? ` · ${saved} saved` : ""}`;
-  $("pl-toggle").textContent = ticked === current.rows.length ? "Select none" : "Select all";
+  $("pl-toggle").textContent = allPicked() ? "Select none" : "Select all";
   const busy = running().length;
   const next = waiting().length;
   const go = $("pl-go");
-  go.disabled = queuing || (!busy && !next);
+  go.disabled = queuing || (!busy && (!next || !plan.ready));
+  const need = plan.rate * waiting().reduce((sum, r) => sum + (r.entry.duration || 600), 0);
+  const short = Boolean(plan.ready && plan.rate && need > plan.free - 200e6);
+  const space = $("pl-space");
+  space.hidden = busy > 0 || !next || !plan.ready || !plan.rate;
+  space.className = short ? "error" : "fine";
+  space.textContent = !short
+    ? `About ${formatBytes(need)} · ${formatBytes(plan.free)} free`
+    : need > plan.free
+      ? `Needs about ${formatBytes(need)}, you have ${formatBytes(plan.free)} free.`
+      : `Needs about ${formatBytes(need)} of your ${formatBytes(plan.free)}. The phone would be nearly full.`;
   go.className = busy ? "btn danger wide" : "btn primary wide";
   const failed = next && waiting().every((r) => r.job?.status === "error");
   go.textContent = queuing ? "Adding to the queue…" : busy ? `Cancel ${busy} left` : next
-    ? failed ? `Retry ${next} failed` : `Download ${next} ${quality === "mp3" ? "MP3" : "video"}${next === 1 ? "" : "s"}` : ticked ? "All saved" : "Select videos";
+    ? failed ? `Retry ${next} failed` : short && anyway ? "Download anyway" : `Download ${next} ${quality === "mp3" ? "MP3" : "video"}${next === 1 ? "" : "s"}`
+    : ticked || !fresh ? "All saved" : "Select videos";
+  go.dataset.short = short ? "1" : "";
+}
+/* "All" means all that are new; if there is nothing new, everything. */
+function allPicked() {
+  const fresh = current.rows.filter((r) => !r.have);
+  return (fresh.length ? fresh : current.rows).every((r) => r.box.checked);
 }
 
 const qualityButtons = [...document.querySelectorAll("[data-q]")];
 function showQuality(q) {
   quality = q;
   for (const b of qualityButtons) b.setAttribute("aria-pressed", String(b.dataset.q === q));
-  if (current.rows.length) refreshPlaylist();
+  anyway = false;
+  if (current.rows.length) checkSaved();
 }
 qualityButtons.forEach((b) => b.addEventListener("click", () => showQuality(b.dataset.q)));
 $("pl-toggle").addEventListener("click", () => {
-  const all = current.rows.some((r) => !r.box.checked);
-  current.rows.forEach((r) => (r.box.checked = all));
+  const all = !allPicked();
+  const fresh = current.rows.some((r) => !r.have);
+  current.rows.forEach((r) => (r.box.checked = all && !(fresh && r.have)));
+  anyway = false;
   refreshPlaylist();
 });
 $("pl-go").addEventListener("click", async () => {
   showError("pl-error", "");
   const busy = running();
   const { jobs } = current; // stays with this playlist even if another link is opened meanwhile
+  if (!busy.length && $("pl-go").dataset.short && !anyway) {
+    anyway = true;
+    return refreshPlaylist();
+  }
+  anyway = false;
   const audio = quality === "mp3";
   const choice = {
     downloadType: audio ? "audio" : "video",
     format: audio ? "mp3" : "mp4",
     quality: audio ? "best" : quality,
     formatId: "",
-    label: audio ? "MP3 Audio" : `${quality}p MP4`,
+    label: plLabel(),
     folder,
   };
   const chosen = waiting();
@@ -917,38 +1017,95 @@ async function loadHistory() {
   const state = JSON.stringify(items);
   if (state === shownHistory) return;
   shownHistory = state;
-  if (!items.length) {
+  files = items;
+  renderHistory();
+}
+
+let files = [];
+let fileKind = "all";
+const kindOf = (item) => (item.mime.startsWith("video/") ? "video" : item.mime.startsWith("audio/") ? "audio" : "image");
+/* The saved files that match the search and the chip, in the chosen order. */
+function shownFiles() {
+  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const order = {
+    new: (a, b) => b.time - a.time,
+    name: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
+    size: (a, b) => b.size - a.size,
+  }[$("sort").value];
+  return files
+    .filter((f) => fileKind === "all" || kindOf(f) === fileKind)
+    .filter((f) => words.every((w) => `${f.title} ${f.label}`.toLowerCase().includes(w)))
+    .sort(order);
+}
+
+function fileCard(item) {
+  const kind = kindOf(item);
+  const run = async (name, body) => {
+    showError("saved-error", "");
+    try {
+      await api("POST", `history/${item.id}/${name}`, body);
+      if (name === "delete") loadHistory();
+    } catch (err) {
+      showError("saved-error", err.message);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+  // Previous and next in the player follow the list as it is on screen.
+  const play = () => run("play", { queue: shownFiles().filter((f) => kindOf(f) === kind).map((f) => f.id) });
+  let armed = null; // deleting cannot be undone, so it takes a second tap
+  const remove = el("button", { type: "button", class: "btn" }, "Delete");
+  remove.addEventListener("click", () => {
+    if (armed) {
+      clearTimeout(armed);
+      return run("delete");
+    }
+    remove.textContent = "Confirm";
+    remove.className = "btn danger";
+    armed = setTimeout(() => {
+      armed = null;
+      remove.textContent = "Delete";
+      remove.className = "btn";
+    }, 3000);
+  });
+  return el(
+    "article",
+    { class: "card-surface card" },
+    el("div", { class: "card-top" }, thumbOf(item),
+      el("div", {}, el("div", { class: "card-title" }, item.title),
+        el("div", { class: "card-meta mono" }, [item.label, formatBytes(item.size)].filter(Boolean).join(" · ")))),
+    el("div", { class: "card-actions" },
+      kind === "image"
+        ? el("button", { type: "button", class: "btn primary", onclick: () => run("open") }, "Open")
+        : el("button", { type: "button", class: "btn primary", onclick: play }, "Play"),
+      el("button", { type: "button", class: "btn", onclick: () => run("share") }, "Share"),
+      remove),
+  );
+}
+
+function renderHistory() {
+  $("find").hidden = !files.length;
+  if (!files.length) {
     $("history").replaceChildren(
       el("div", { class: "card-surface empty" }, "No files yet. Paste a link and your downloads will show up here.",
         el("button", { type: "button", class: "btn primary", onclick: () => (leaveResult(), show("home")) }, "Paste a link")),
     );
     return;
   }
+  const shown = shownFiles();
   $("history").replaceChildren(
-    ...items.map((item) => {
-      const act = (name) => async () => {
-        try {
-          await api("POST", `history/${item.id}/${name}`);
-          if (name === "forget") loadHistory();
-        } catch (err) {
-          showError("saved-error", err.message);
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
-      };
-      return el(
-        "article",
-        { class: "card-surface card" },
-        el("div", { class: "card-top" }, thumbOf(item),
-          el("div", {}, el("div", { class: "card-title" }, item.title),
-            el("div", { class: "card-meta mono" }, [item.label, formatBytes(item.size)].filter(Boolean).join(" · ")))),
-        el("div", { class: "card-actions" },
-          el("button", { type: "button", class: "btn primary", onclick: act("open") }, "Open"),
-          el("button", { type: "button", class: "btn", onclick: act("share") }, "Share"),
-          el("button", { type: "button", class: "btn", onclick: act("forget") }, "Remove")),
-      );
-    }),
+    ...(shown.length ? shown.map(fileCard) : [el("div", { class: "card-surface empty" }, "Nothing matches that.")]),
   );
 }
+$("search").addEventListener("input", renderHistory);
+$("sort").addEventListener("change", renderHistory);
+const fileButtons = [...document.querySelectorAll("[data-files]")];
+fileButtons.forEach((b) =>
+  b.addEventListener("click", () => {
+    fileKind = b.dataset.files;
+    for (const other of fileButtons) other.setAttribute("aria-pressed", String(other === b));
+    renderHistory();
+  }),
+);
 
 /* ── Links shared from other apps ── */
 async function takeShared() {

@@ -6,8 +6,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -15,12 +17,16 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
 
-/** Download queue (two at a time) plus the on-device history of saved files. */
+/** Download queue (as many at a time as Settings says) plus the on-device history of saved files. */
 object Jobs {
     private const val STILL_BLOCKED = "ERROR: confirm you're not a bot"
+    private val VIDEO_ID = Regex("(?:youtu\\.be/|[?&]v=|/shorts/|/live/)([\\w-]{11})")
     private lateinit var app: Context
-    private val pool = Executors.newFixedThreadPool(2)
+    const val MAX_PARALLEL = 5
+    private const val DEFAULT_PARALLEL = 2
+    private val pool = Executors.newFixedThreadPool(DEFAULT_PARALLEL) as ThreadPoolExecutor
     private val jobs = ConcurrentHashMap<String, Job>()
     /** Everything queued since the app was last idle, for the progress notification and its summary. */
     private val batch = mutableListOf<Job>()
@@ -46,6 +52,9 @@ object Jobs {
         val folder: String,
         /** Started from the share popup, so its end is announced with a notification. */
         val notify: Boolean,
+        /** Seconds, when only a part is wanted. No end means up to the end. */
+        val clipStart: Int?,
+        val clipEnd: Int?,
     ) {
         @Volatile var untitled = false
         @Volatile var status = "queued" // queued|downloading|retrying|postprocessing|saving|completed|error|canceled
@@ -59,6 +68,8 @@ object Jobs {
         @Volatile var limited = false
         val created = System.currentTimeMillis()
 
+        val clipped get() = clipStart != null
+
         val active get() = status in setOf("queued", "downloading", "retrying", "postprocessing", "saving")
 
         fun json(): JSONObject = JSONObject()
@@ -71,8 +82,31 @@ object Jobs {
 
     fun init(context: Context) {
         app = context.applicationContext
+        resize(parallel())
         // Anything left over belongs to a process that no longer exists.
         workRoot().deleteRecursively()
+    }
+
+    private fun settings() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    fun parallel() = settings().getInt("parallel", DEFAULT_PARALLEL).coerceIn(1, MAX_PARALLEL)
+
+    fun setParallel(count: Int) {
+        val n = count.coerceIn(1, MAX_PARALLEL)
+        settings().edit().putInt("parallel", n).apply()
+        resize(n)
+    }
+
+    // More start at once; with fewer, the running ones finish before the limit takes hold.
+    @Synchronized
+    private fun resize(n: Int) {
+        if (n > pool.maximumPoolSize) {
+            pool.maximumPoolSize = n
+            pool.corePoolSize = n
+        } else {
+            pool.corePoolSize = n
+            pool.maximumPoolSize = n
+        }
     }
 
     private fun workRoot() = File(app.cacheDir, "jobs")
@@ -95,7 +129,7 @@ object Jobs {
         val all = synchronized(batch) { batch.filter { it.status != "canceled" } }
         val active = all.filter { it.active }
         val now = active.firstOrNull { it.status != "queued" } ?: active.firstOrNull()
-            ?: return Progress("Licker", "Finishing…", 0)
+            ?: return Progress("Media Licker", "Finishing…", 0)
         val percent = now.percent.toInt()
         val speed = if (now.speed > 0) " · %.1f MB/s".format(now.speed / 1048576.0) else ""
         val title = if (all.size == 1) now.title else "Downloading ${all.size - active.size + 1} of ${all.size}"
@@ -131,18 +165,25 @@ object Jobs {
         if (!Engine.isReady()) throw IOException("Finish the setup first.")
         val url = body.getString("url")
         requireWebUrl(url)
+        val type = body.optString("downloadType", "video")
+        val clipStart = if (body.has("clipStart") && type != "thumbnail") body.getInt("clipStart").coerceAtLeast(0) else null
+        val clipEnd = if (clipStart != null && body.has("clipEnd")) body.getInt("clipEnd") else null
+        if (clipStart != null && clipEnd != null && clipEnd <= clipStart) throw IOException("The clip must end after it starts.")
+        val range = clipStart?.let { " · ${Clip.show(it)}–${clipEnd?.let(Clip::show) ?: "end"}" }.orEmpty()
         val job = Job(
             id = UUID.randomUUID().toString(),
             url = url,
-            type = body.optString("downloadType", "video"),
+            type = type,
             format = body.optString("format", "mp4"),
             quality = body.optString("quality", "best"),
             formatId = body.optString("formatId").ifEmpty { null }?.takeIf { it != "null" },
-            label = body.optString("label").take(60),
+            label = body.optString("label").take(60) + range,
             title = body.optString("title").take(200).ifEmpty { "Media" },
             thumbnail = body.optString("thumbnail").takeIf { it.startsWith("https://") }.orEmpty(),
             folder = cleanName(body.optString("folder")).trim('.', ' ').take(60),
             notify = body.optBoolean("notify"),
+            clipStart = clipStart,
+            clipEnd = clipEnd,
         )
         job.untitled = body.optString("title").isBlank()
         synchronized(batch) {
@@ -204,8 +245,11 @@ object Jobs {
             }
             if (job.status == "canceled") return
 
+            var output = pickOutput(dir, job.type)
+            if (job.clipped) output = cut(job, output)
+            if (job.status == "canceled") return
             job.status = "saving"
-            val saved = save(job, pickOutput(dir, job.type))
+            val saved = save(job, output)
             job.percent = 100.0
             job.status = "completed"
             if (job.notify && alone()) DownloadService.finished(app, job, saved)
@@ -334,6 +378,32 @@ object Jobs {
         return pool.maxByOrNull { it.length() } ?: throw IOException("yt-dlp produced no output file.")
     }
 
+    /**
+     * Keeps only the asked-for part. The streams are copied, not re-encoded, so it takes seconds;
+     * a video cut starts on the nearest key frame before the time typed.
+     */
+    private fun cut(job: Job, file: File): File {
+        job.status = "postprocessing"
+        job.speed = 0
+        job.percent = 99.0
+        val start = job.clipStart ?: 0
+        val out = File(file.parentFile, "clip.${file.extension}")
+        val length = job.clipEnd?.let { listOf("-t", "${it - start}") }.orEmpty()
+        val args = listOf("-y", "-nostdin", "-loglevel", "error", "-ss", "$start", "-i", file.absolutePath) + length +
+            listOf("-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero") +
+            (if (file.extension.lowercase() == "mp4") listOf("-movflags", "+faststart") else emptyList()) +
+            out.absolutePath
+        val process = Engine.ffmpeg(args).redirectErrorStream(true).start()
+        job.run = YtDlp.Run(process, File(file.parentFile, "cut.pid"))
+        if (job.status == "canceled") process.destroyForcibly()
+        val said = process.inputStream.bufferedReader().readText()
+        if (process.waitFor() != 0 || out.length() == 0L) {
+            Log.w("MediaLicker", "cut: " + said.takeLast(300))
+            throw IOException("Could not cut that part out of the video.")
+        }
+        return out
+    }
+
     private fun mimeOf(ext: String) = when (ext) {
         "mp4" -> "video/mp4"
         "mkv" -> "video/x-matroska"
@@ -354,7 +424,9 @@ object Jobs {
     private fun save(job: Job, file: File): Pair<Uri, String> {
         val ext = file.extension.lowercase()
         val mime = mimeOf(ext)
-        val name = cleanName(job.title).take(96).ifEmpty { "media" } + ".$ext"
+        // A clip says which part it is, so it never passes for the whole thing.
+        val part = if (job.clipped) " clip ${Clip.show(job.clipStart!!)}-${job.clipEnd?.let(Clip::show) ?: "end"}".replace(':', '.') else ""
+        val name = cleanName(job.title).take(96).ifEmpty { "media" } + part + ".$ext"
         val uri = Folder.tree(app)?.let { tree ->
             // A folder that has gone, or a card pulled out, must not lose a finished download.
             runCatching { saveToFolder(tree, job.folder, name, mime, file) }.getOrNull()
@@ -365,8 +437,41 @@ object Jobs {
                 .put("thumbnail", job.thumbnail).put("uri", uri.toString()).put("mime", mime)
                 .put("size", file.length()).put("time", System.currentTimeMillis()),
         )
+        if (!job.clipped && job.type != "thumbnail") {
+            have().edit().putString(haveKey(job.url, job.label), uri.toString()).apply()
+        }
         return uri to mime
     }
+
+    /* What has been saved, kept apart from the Files list: removing an entry there keeps the file. */
+    private fun have() = app.getSharedPreferences("have", Context.MODE_PRIVATE)
+
+    private fun haveKey(url: String, label: String): String {
+        val video = if (YtDlp.isYouTube(url)) VIDEO_ID.find(url)?.groupValues?.get(1) else null
+        return (video ?: url) + "|" + label.substringBefore(' ')
+    }
+
+    /** True while the file saved for this link at this quality is still there. */
+    fun alreadySaved(url: String, label: String): Boolean {
+        val uri = have().getString(haveKey(url, label), null) ?: return false
+        return runCatching { app.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true } }.getOrNull() == true
+    }
+
+    /** A rough size for video not yet looked up, a little on the generous side. */
+    fun bytesPerSecond(label: String) = when (label.substringBefore(' ')) {
+        "2160p" -> 2_200_000L
+        "1440p" -> 1_100_000L
+        "720p" -> 160_000L
+        "480p" -> 90_000L
+        "360p" -> 60_000L
+        "MP3" -> 31_000L
+        else -> 300_000L
+    }
+
+    fun freeBytes() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+
+    /** False when a download of [bytes] would leave the phone with next to nothing. */
+    fun fits(bytes: Long, free: Long = freeBytes()) = bytes <= free - 200_000_000L
 
     private fun write(uri: Uri, file: File) {
         app.contentResolver.openOutputStream(uri).use { out ->
@@ -432,7 +537,23 @@ object Jobs {
         return if (exists == true) uri to item.getString("mime") else null
     }
 
-    /** Removes the entry from the list; the file in Downloads stays. */
+    /** Deletes the file itself, then its entry. A file already gone only loses the entry. */
+    fun delete(id: String) {
+        val item = find(id) ?: return
+        val uri = Uri.parse(item.getString("uri"))
+        val gone = runCatching {
+            if (DocumentsContract.isDocumentUri(app, uri)) DocumentsContract.deleteDocument(app.contentResolver, uri)
+            else app.contentResolver.delete(uri, null, null) > 0
+        }.getOrDefault(false)
+        if (!gone && saved(id) != null) {
+            throw IOException("Android did not allow deleting that file. Delete it in your Files app.")
+        }
+        forget(id)
+    }
+
+    fun title(id: String): String = find(id)?.optString("title").orEmpty()
+
+    /** Removes the entry from the list; the file stays. */
     @Synchronized
     fun forget(id: String) {
         val old = history()

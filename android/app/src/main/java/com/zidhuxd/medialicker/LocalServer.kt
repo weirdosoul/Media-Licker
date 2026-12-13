@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.StatFs
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
@@ -132,11 +133,22 @@ class LocalServer(private val context: Context) {
                     dir.deleteRecursively()
                 }
             }
+            "POST plan" -> {
+                val urls = body.getJSONArray("urls")
+                val label = body.getString("label")
+                JSONObject()
+                    .put("have", JSONArray((0 until urls.length()).map { Jobs.alreadySaved(urls.getString(it), label) }))
+                    .put("rate", Jobs.bytesPerSecond(label)).put("free", Jobs.freeBytes())
+            }
             "GET folder" -> folder()
             "POST folder" -> {
-                if (id == "reset") Folder.reset(context)
-                else (pickFolder ?: throw IllegalStateException("Open the app to choose a folder.")).invoke()
+                (pickFolder ?: throw IllegalStateException("Open the app to choose a folder.")).invoke()
                 folder()
+            }
+            "GET parallel" -> JSONObject().put("count", Jobs.parallel())
+            "POST parallel" -> {
+                Jobs.setParallel(body.getInt("count"))
+                JSONObject().put("count", Jobs.parallel())
             }
             "GET jobs" -> JSONObject().put("jobs", Jobs.list())
             "POST jobs" -> JSONObject().put("job", Jobs.create(body).json())
@@ -144,7 +156,16 @@ class LocalServer(private val context: Context) {
             "GET history" -> JSONObject().put("items", Jobs.history())
             "POST history/open" -> openFile(id, share = false)
             "POST history/share" -> openFile(id, share = true)
-            "POST history/forget" -> JSONObject().also { Jobs.forget(id) }
+            "POST history/delete" -> JSONObject().also { Jobs.delete(id) }
+            "POST history/play" -> {
+                if (Jobs.saved(id) == null) throw IllegalStateException("That file was moved or deleted.")
+                val queue = body.optJSONArray("queue") ?: JSONArray()
+                launch(
+                    Intent(context, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_ID, id)
+                        .putStringArrayListExtra(PlayerActivity.EXTRA_QUEUE, ArrayList((0 until queue.length()).map { queue.getString(it) })),
+                )
+                JSONObject()
+            }
             "GET shared" -> JSONObject().put("url", sharedLink.getAndSet(null) ?: JSONObject.NULL)
                 .put("files", openFiles.getAndSet(false))
             "GET clipboard" -> {
@@ -162,23 +183,23 @@ class LocalServer(private val context: Context) {
             "POST share-app" -> {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(
                     Intent.EXTRA_TEXT,
-                    "Licker: save videos and MP3s right on your phone. No ads, no login.\n" +
+                    "Media Licker: save videos and MP3s right on your phone. No ads, no login.\n" +
                         "https://github.com/zidhuxdev/Media-Licker",
                 )
-                launch(Intent.createChooser(send, "Share Licker"))
+                launch(Intent.createChooser(send, "Share Media Licker"))
                 JSONObject()
             }
             else -> throw IllegalArgumentException("Unknown request.")
         }
     }
 
-    private fun folder() = JSONObject().put("name", Folder.label(context)).put("custom", Folder.tree(context) != null)
+    private fun folder() = JSONObject().put("name", Folder.label(context))
 
     private fun openFile(id: String, share: Boolean): JSONObject {
         val (uri, mime) = Jobs.saved(id) ?: throw IllegalStateException("That file was moved or deleted.")
         val intent = if (share) {
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-            send.clipData = ClipData.newUri(context.contentResolver, "Licker file", uri)
+            send.clipData = ClipData.newUri(context.contentResolver, "Media Licker file", uri)
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             Intent.createChooser(send, "Share file")
         } else {

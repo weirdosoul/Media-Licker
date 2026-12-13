@@ -30,6 +30,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Saved videos and songs, played inside the app. -->
+        <activity
+            android:name=".PlayerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+
         <!-- "Share" a link from YouTube, Instagram, a browser…: a sheet over that app. -->
         <activity
             android:name=".ShareActivity"

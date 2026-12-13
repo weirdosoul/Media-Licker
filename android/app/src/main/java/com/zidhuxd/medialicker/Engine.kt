@@ -233,6 +233,14 @@ object Engine {
     val qjsPath get() = File(binDir, "qjs").absolutePath
     val cacheDir get() = File(app.cacheDir, "yt-dlp").absolutePath
 
+    /** A ProcessBuilder running ffmpeg with the given arguments. */
+    fun ffmpeg(args: List<String>): ProcessBuilder {
+        val pb = ProcessBuilder(listOf(ffmpegPath) + args)
+        pb.directory(app.cacheDir)
+        pb.environment()["LD_LIBRARY_PATH"] = "${pythonHome.absolutePath}/lib:${app.applicationInfo.nativeLibraryDir}"
+        return pb
+    }
+
     /** A ProcessBuilder running the on-device Python with the given arguments. */
     fun python(args: List<String>, pidFile: File? = null): ProcessBuilder {
         val libDir = app.applicationInfo.nativeLibraryDir

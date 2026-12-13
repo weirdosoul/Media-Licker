@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'">
-<title>Licker</title>
+<title>Media Licker</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="bar">
-  <span class="logo"><img src="logo-mark.svg" alt="" width="37" height="26"><span><em>Licker</em></span></span>
+  <span class="logo"><img src="logo-mark.svg" alt="" width="37" height="26"><span>Media <em>Licker</em></span></span>
   <button type="button" class="gh" data-link="https://github.com/zidhuxdev/Media-Licker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>GitHub</button>
 </header>
 
@@ -18,7 +18,7 @@
   <section class="view" id="view-setup" hidden>
     <img class="hero-mark" src="logo-mark.svg" alt="" width="171" height="120">
     <h1>Set up your downloader</h1>
-    <p class="sub">Licker does all the work on this phone. It needs these parts first.</p>
+    <p class="sub">Media Licker does all the work on this phone. It needs these parts first.</p>
     <ul class="card-surface parts" id="parts"></ul>
     <div class="progress" id="setup-progress" hidden>
       <div class="progress-head"><span id="setup-step"></span><span class="mono" id="setup-pct"></span></div>
@@ -70,6 +70,14 @@
       <button type="button" data-kind="video">Video</button>
       <button type="button" data-kind="audio">Audio</button>
     </div>
+    <details class="clip card-surface" id="clip" hidden>
+      <summary>Clip a part <small>optional</small></summary>
+      <div class="clip-times">
+        <label>Start <input id="clip-start" inputmode="decimal" placeholder="0:00" maxlength="8" autocomplete="off"></label>
+        <label>End <input id="clip-end" inputmode="decimal" placeholder="1:30" maxlength="8" autocomplete="off"></label>
+      </div>
+      <p class="fine">Type 1:30 or 1.30. The video is downloaded, then cut on your phone; cuts can be a few seconds off.</p>
+    </details>
     <div class="qualities card-surface" id="qualities" aria-label="Available qualities"></div>
   </section>
 
@@ -97,6 +105,7 @@
         <span class="mono" id="pl-count"></span>
         <button type="button" class="btn small" id="pl-toggle"></button>
       </div>
+      <p class="fine" id="pl-space" hidden></p>
       <div class="card-surface" id="pl-items"></div>
       <div class="pl-bar"><button type="button" class="btn primary wide" id="pl-go"></button></div>
     </div>
@@ -113,6 +122,21 @@
     </div>
     <div id="saved-jobs"></div>
     <h2 class="dl-head" id="done-head" hidden>Saved</h2>
+    <div id="find" hidden>
+      <div class="find-row">
+        <input type="search" id="search" placeholder="Search files" aria-label="Search files" autocomplete="off">
+        <select id="sort" aria-label="Sort by">
+          <option value="new">Newest</option>
+          <option value="name">Name</option>
+          <option value="size">Largest</option>
+        </select>
+      </div>
+      <div class="kinds" id="file-kinds" role="group" aria-label="Show">
+        <button type="button" data-files="all" aria-pressed="true">All</button>
+        <button type="button" data-files="video" aria-pressed="false">Video</button>
+        <button type="button" data-files="audio" aria-pressed="false">Audio</button>
+      </div>
+    </div>
     <div id="history"></div>
   </section>
 
@@ -123,8 +147,18 @@
       <h2>Download folder</h2>
       <p class="folder-name mono" id="folder-name">Download/Licker</p>
       <button type="button" class="btn primary wide" id="folder-pick">Choose folder</button>
-      <button type="button" class="btn wide" id="folder-reset" hidden>Use Download/Licker</button>
       <p class="fine">Files you saved earlier stay where they are.</p>
+    </div>
+    <div class="card-surface engine">
+      <h2>Parallel downloads</h2>
+      <div class="kinds five" id="parallel" role="group" aria-label="Downloads at the same time">
+        <button type="button">1</button>
+        <button type="button">2</button>
+        <button type="button">3</button>
+        <button type="button">4</button>
+        <button type="button">5</button>
+      </div>
+      <p class="fine">How many run at once. More can make YouTube block your connection sooner.</p>
     </div>
     <div class="card-surface engine">
       <h2>Updates</h2>
@@ -154,7 +188,7 @@
       <p class="fine">And 1,000+ more through yt-dlp. Private and sign-in-only posts can't be saved.</p>
     </div>
     <img class="hero-mark" src="logo-mark.svg" alt="" width="114" height="80">
-    <h2>Licker</h2>
+    <h2>Media Licker</h2>
     <p class="sub">Open source video and audio downloader, built by <strong>Sidharth S (@zidhuxd)</strong>. Downloads run on your phone, with no account and no tracking.</p>
     <div class="links card-surface">
       <button type="button" class="link" data-link="https://github.com/zidhuxdev/Media-Licker">Source code on GitHub</button>
