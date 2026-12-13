@@ -47,9 +47,9 @@ object Engine {
 
     fun init(context: Context) {
         app = context.applicationContext
+        runDir.deleteRecursively() // before anything can start a download in it
         thread(name = "engine-init") {
             try {
-                runDir.deleteRecursively()
                 if (isReady()) {
                     prepareRuntime()
                     YtDlp.warm()

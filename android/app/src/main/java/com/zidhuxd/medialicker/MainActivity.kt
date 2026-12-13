@@ -17,6 +17,10 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 
 class MainActivity : Activity() {
+    companion object {
+        const val ACTION_FILES = "com.zidhuxd.medialicker.FILES"
+    }
+
     private lateinit var web: WebView
     private val server get() = (application as App).server
 
@@ -84,6 +88,11 @@ class MainActivity : Activity() {
     }
 
     private fun takeSharedLink(intent: Intent?): Boolean {
+        if (intent?.action == ACTION_FILES) {
+            server.openFiles.set(true)
+            intent.action = Intent.ACTION_MAIN
+            return true
+        }
         if (intent?.action != Intent.ACTION_SEND) return false
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return false
         // Share menus often send "Title https://…": keep only the link.

@@ -8,14 +8,19 @@ Built by [Sidharth S (@zidhuxd)](https://github.com/zidhuxdev).
 
 ## What it does
 
-- Paste a link, or use **Share** in another app and pick Media Licker.
+- Paste a link, or use **Share** in another app and pick Media Licker. Sharing opens a small
+  sheet over that app: pick a quality, tap **Download** and carry on.
 - The title and thumbnail appear first, while yt-dlp is still reading the qualities.
 - Open the app with a link copied and it asks whether to download from it. Each copy is asked about once.
 - Every quality the source has up to 4K, MP3 audio and the thumbnail.
 - YouTube playlists: pick the videos and one quality (1080p to 360p, or MP3). Up to 200 videos,
   saved in a folder named after the playlist.
-- Downloads continue in the background with a progress notification.
-- Saved list with open, share and remove.
+- Downloads continue in the background with a progress notification. Ones started from the
+  share sheet also notify you when the file is saved.
+- A queue of several ends with a single **All downloads complete** notification, and
+  **Cancel all** on **Files** stops the whole queue.
+- A dropped connection does not fail a download: it waits and carries on from where it stopped.
+- **Files** shows what is downloading and what is saved, with open, share and remove.
 - Switching tabs keeps the video or playlist you opened, until you tap **New link**.
 - **Settings** lists the supported sites.
 
@@ -68,6 +73,7 @@ keyPassword=...
 | --- | --- |
 | `app/src/main/assets/web` | The interface (HTML, CSS, JavaScript, fonts) |
 | `.../LocalServer.kt` | On-device server and its API |
+| `.../ShareActivity.kt` | The sheet shown when a link is shared |
 | `.../Engine.kt` | First-launch download and verification |
 | `.../YtDlp.kt`, `Jobs.kt` | Format selection, queue, saving to Downloads |
 | `.../Preview.kt`, `Updates.kt` | Instant link preview, update check |

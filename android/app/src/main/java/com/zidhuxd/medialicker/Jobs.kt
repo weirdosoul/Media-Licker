@@ -2,6 +2,8 @@ package com.zidhuxd.medialicker
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -18,6 +20,10 @@ object Jobs {
     private lateinit var app: Context
     private val pool = Executors.newFixedThreadPool(2)
     private val jobs = ConcurrentHashMap<String, Job>()
+    /** Everything queued since the app was last idle, for the progress notification and its summary. */
+    private val batch = mutableListOf<Job>()
+
+    class Progress(val title: String, val text: String, val percent: Int)
 
     class Job(
         val id: String,
@@ -30,8 +36,11 @@ object Jobs {
         @Volatile var title: String,
         val thumbnail: String,
         val folder: String,
+        /** Started from the share popup, so its end is announced with a notification. */
+        val notify: Boolean,
     ) {
-        @Volatile var status = "queued" // queued|downloading|postprocessing|saving|completed|error|canceled
+        @Volatile var untitled = false
+        @Volatile var status = "queued" // queued|downloading|retrying|postprocessing|saving|completed|error|canceled
         @Volatile var percent = 0.0
         @Volatile var downloaded = 0L
         @Volatile var total = 0L
@@ -40,7 +49,7 @@ object Jobs {
         @Volatile var run: YtDlp.Run? = null
         val created = System.currentTimeMillis()
 
-        val active get() = status in setOf("queued", "downloading", "postprocessing", "saving")
+        val active get() = status in setOf("queued", "downloading", "retrying", "postprocessing", "saving")
 
         fun json(): JSONObject = JSONObject()
             .put("id", id).put("url", url).put("type", type).put("label", label)
@@ -59,12 +68,47 @@ object Jobs {
 
     fun activeCount() = jobs.values.count { it.active }
 
-    fun summary(): Pair<String, Int> {
-        val active = jobs.values.filter { it.active }
-        val one = active.singleOrNull()
-        return if (one != null) one.title to one.percent.toInt()
-        else "${active.size} downloads" to (active.map { it.percent }.average().takeIf { !it.isNaN() } ?: 0.0).toInt()
+    fun cancelAll() {
+        synchronized(batch) { batch.clear() } // nothing to announce after this
+        jobs.values.filter { it.active }.forEach { cancel(it.id) }
     }
+
+    /** True while nothing is moving because the connection dropped. */
+    fun stalled(): Boolean {
+        val active = jobs.values.filter { it.active }
+        return active.any { it.status == "retrying" } && active.all { it.status in setOf("retrying", "queued") }
+    }
+
+    /** The bar follows the file being downloaded now; the title says how far through the queue it is. */
+    fun progress(): Progress {
+        val all = synchronized(batch) { batch.filter { it.status != "canceled" } }
+        val active = all.filter { it.active }
+        val now = active.firstOrNull { it.status != "queued" } ?: active.firstOrNull()
+            ?: return Progress("Media Licker", "Finishing…", 0)
+        val percent = now.percent.toInt()
+        val speed = if (now.speed > 0) " · %.1f MB/s".format(now.speed / 1048576.0) else ""
+        val title = if (all.size == 1) now.title else "Downloading ${all.size - active.size + 1} of ${all.size}"
+        val text = when {
+            stalled() -> "Waiting for the connection…"
+            all.size == 1 -> "$percent%$speed"
+            else -> "$percent%$speed · ${now.title}"
+        }
+        return Progress(title, text, percent)
+    }
+
+    /** Announces the end of a queue of two or more, once nothing in it is left to do. */
+    private fun settle() {
+        val ended = synchronized(batch) {
+            if (batch.isEmpty() || batch.any { it.active }) return
+            batch.filter { it.status != "canceled" }.also { batch.clear() }
+        }
+        if (ended.size > 1) {
+            DownloadService.allFinished(app, ended.count { it.status == "completed" }, ended.count { it.status == "error" })
+        }
+    }
+
+    /** A queue of several is announced once, by settle(). */
+    private fun alone() = synchronized(batch) { batch.size <= 1 }
 
     fun list(): JSONArray = JSONArray().also { arr ->
         jobs.values.sortedByDescending { it.created }.forEach { arr.put(it.json()) }
@@ -85,8 +129,14 @@ object Jobs {
             title = body.optString("title").take(200).ifEmpty { "Media" },
             thumbnail = body.optString("thumbnail").takeIf { it.startsWith("https://") }.orEmpty(),
             folder = cleanName(body.optString("folder")).trim('.', ' ').take(60),
+            notify = body.optBoolean("notify"),
         )
-        jobs[job.id] = job
+        job.untitled = body.optString("title").isBlank()
+        synchronized(batch) {
+            if (batch.none { it.active }) batch.clear()
+            batch.add(job)
+            jobs[job.id] = job
+        }
         DownloadService.start(app)
         pool.execute { process(job) }
         return job
@@ -104,53 +154,106 @@ object Jobs {
         val dir = File(workRoot(), job.id)
         try {
             if (job.status == "canceled") return
-            job.status = "downloading"
-            fun run(info: File?) {
-                val args = YtDlp.downloadArgs(
-                    job.url, job.type, job.format, job.quality, job.formatId,
-                    "${dir.absolutePath}/%(title).80s-%(id)s.%(ext)s", info,
-                )
-                YtDlp.executeWithFallback(
-                    args, dir, 3 * 60 * 60,
-                    onStart = { job.run = it; if (job.status == "canceled") it.kill() },
-                    stillWanted = { job.status != "canceled" },
-                ) { line -> progress(job, line) }
-            }
-            var info = YtDlp.infoFile(job.url)
-            if (info == null && job.type != "thumbnail" && YtDlp.isYouTube(job.url)) {
-                // Playlist items arrive unread: the quick lookup saves the slow one inside the download.
-                runCatching { YtDlp.probe(job.url, dir) }
-                info = YtDlp.infoFile(job.url)
-                if (job.status == "canceled") return
-            }
-            try {
-                run(info)
-            } catch (e: IOException) {
-                if (info == null || job.status == "canceled") throw e
-                // The addresses found earlier may have expired: look the link up again.
-                YtDlp.forget(job.url)
-                dir.deleteRecursively()
-                run(null)
+            var failures = 0
+            var reached = 0L
+            while (true) {
+                // With no connection at all, say so at once instead of letting yt-dlp time out.
+                if (!online() && !pause(job, 0)) return
+                try {
+                    fetch(job, dir)
+                    break
+                } catch (e: NetworkError) {
+                    if (job.status == "canceled") return
+                    // What is already here is kept and resumed. Getting further starts the count again.
+                    val have = dir.walk().filter { it.isFile }.sumOf { it.length() }
+                    failures = if (have > reached) 1 else failures + 1
+                    reached = maxOf(reached, have)
+                    if (failures > 8) throw e
+                    if (e.expired) YtDlp.forget(job.url)
+                    if (!pause(job, minOf(60, 3 shl (failures - 1)))) return
+                }
             }
             if (job.status == "canceled") return
 
             job.status = "saving"
-            val file = pickOutput(dir, job.type)
-            save(job, file)
+            val saved = save(job, pickOutput(dir, job.type))
             job.percent = 100.0
             job.status = "completed"
+            if (job.notify && alone()) DownloadService.finished(app, job, saved)
         } catch (e: Exception) {
             if (job.status != "canceled") {
                 job.status = "error"
                 job.error = e.message ?: "Download failed."
+                if (job.notify && alone()) DownloadService.finished(app, job, null)
             }
         } finally {
             job.speed = 0
             dir.deleteRecursively()
+            settle()
         }
     }
 
-    private fun progress(job: Job, line: String) {
+    private fun fetch(job: Job, dir: File) {
+        job.status = "downloading"
+        fun run(info: File?) {
+            val args = YtDlp.downloadArgs(
+                job.url, job.type, job.format, job.quality, job.formatId,
+                "${dir.absolutePath}/%(title).80s-%(id)s.%(ext)s", info,
+            )
+            YtDlp.executeWithFallback(
+                args, dir, 3 * 60 * 60,
+                onStart = { job.run = it; if (job.status == "canceled") it.kill() },
+                stillWanted = { job.status != "canceled" },
+            ) { line -> track(job, line) }
+        }
+        var info = YtDlp.infoFile(job.url)
+        if (info == null && job.type != "thumbnail" && (job.untitled || YtDlp.isYouTube(job.url))) {
+            // Playlist and shared links arrive unread: the quick lookup saves the slow one inside the download.
+            try {
+                val title = YtDlp.probe(job.url, dir).optString("title")
+                if (job.untitled && title.isNotEmpty()) {
+                    job.title = title.take(200)
+                    job.untitled = false
+                }
+            } catch (e: NetworkError) {
+                throw e
+            } catch (e: Exception) {
+                // the download below reports what is wrong
+            }
+            info = YtDlp.infoFile(job.url)
+            if (job.status == "canceled") return
+        }
+        try {
+            run(info)
+        } catch (e: IOException) {
+            if (info == null || job.status == "canceled" || e is NetworkError) throw e
+            // The addresses found earlier may have expired: look the link up again.
+            YtDlp.forget(job.url)
+            dir.deleteRecursively()
+            run(null)
+        }
+    }
+
+    /** Waits out a dropped connection; false if the job was cancelled meanwhile. */
+    private fun pause(job: Job, seconds: Int): Boolean {
+        job.status = "retrying"
+        job.speed = 0
+        val start = System.currentTimeMillis()
+        while (job.status == "retrying") {
+            val waited = System.currentTimeMillis() - start
+            if ((waited >= seconds * 1000L && online()) || waited > 30 * 60_000L) return true
+            Thread.sleep(500)
+        }
+        return false
+    }
+
+    private fun online(): Boolean {
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+        val network = manager.getNetworkCapabilities(manager.activeNetwork ?: return false)
+        return network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }
+
+    private fun track(job: Job, line: String) {
         if (job.status == "canceled") return
         if (line.startsWith("ML_PROG|")) {
             val p = line.split("|")
@@ -194,7 +297,7 @@ object Jobs {
         .replace(Regex("\\s+"), " ").trim()
 
     /** Copies the finished file into the public Download/Media Licker folder. */
-    private fun save(job: Job, file: File) {
+    private fun save(job: Job, file: File): Pair<Uri, String> {
         val ext = file.extension.lowercase()
         val mime = mimeOf(ext)
         val name = cleanName(job.title).take(96).ifEmpty { "media" } + ".$ext"
@@ -222,6 +325,7 @@ object Jobs {
                 .put("thumbnail", job.thumbnail).put("uri", uri.toString()).put("mime", mime)
                 .put("size", file.length()).put("time", System.currentTimeMillis()),
         )
+        return uri to mime
     }
 
     private fun prefs() = app.getSharedPreferences("history", Context.MODE_PRIVATE)

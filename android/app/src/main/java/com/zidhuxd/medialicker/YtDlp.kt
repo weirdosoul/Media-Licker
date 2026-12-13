@@ -2,6 +2,7 @@ package com.zidhuxd.medialicker
 
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,6 +12,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+
+/** A dropped or refused connection: worth another try. [expired] means the saved addresses are stale. */
+class NetworkError(message: String, val expired: Boolean) : IOException(message)
 
 /** Runs yt-dlp. Format selection mirrors bot/src/dl-formats.js. */
 object YtDlp {
@@ -61,7 +65,7 @@ object YtDlp {
 
     private fun common(): List<String> = listOf(
         "--ignore-config", "--no-playlist", "--no-color", "--newline", "--restrict-filenames",
-        "--no-mtime", "--no-part",
+        "--no-mtime", // part files stay: they are what a retry resumes from
         "--cache-dir", Engine.cacheDir,
         "--ffmpeg-location", Engine.ffmpegPath,
         "--js-runtimes", "quickjs:${Engine.qjsPath}",
@@ -147,8 +151,24 @@ object YtDlp {
         if (result.first != 0 && stillWanted()) {
             fallbackFor(result.third)?.let { result = execute(it + args, workDir, timeoutSec, onStart, onLine) }
         }
-        if (result.first != 0) throw IOException(cleanError(result.third))
+        if (result.first != 0) throw failure(result.third)
         return result.second
+    }
+
+    private val DROPPED = Regex(
+        "getaddrinfo|No address associated|Name or service not known|Network is unreachable|No route to host|" +
+            "timed out|Connection (reset|aborted|refused)|RemoteDisconnected|Remote end closed|SSL:|SSLError|" +
+            "EOF occurred|IncompleteRead|TransportError|Broken pipe|more expected|Did not get any data blocks|" +
+            "HTTP Error (403|429|5\\d\\d)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun failure(raw: String): IOException {
+        val last = raw.lineSequence().map { it.trim() }.filter { it.startsWith("ERROR") }.lastOrNull().orEmpty()
+        Log.w("MediaLicker", last.ifEmpty { raw.trim().takeLast(300) }.replace(Regex("https?://\\S+"), "<url>"))
+        val message = cleanError(raw)
+        return if (DROPPED.containsMatchIn(last)) NetworkError(message, "HTTP Error 403" in last)
+        else IOException(message)
     }
 
     fun cleanError(raw: String): String {
@@ -165,7 +185,7 @@ object YtDlp {
                 "The site asked for a bot check. Try again on another network, or update yt-dlp."
             has("Private video") -> "This video is private."
             has("Sign in|log ?in|authentication") -> "This media needs an account, so it cannot be saved."
-            has("getaddrinfo|No address associated|Network is unreachable|timed out") ->
+            DROPPED.containsMatchIn(msg) ->
                 "Could not reach the site. Check your internet connection."
             has("No space left") -> "Your phone is out of storage space."
             msg.isEmpty() -> "Something went wrong. Try updating yt-dlp in Settings."

@@ -59,7 +59,7 @@
       <div class="pills mono" id="pills"></div>
     </article>
     <div class="probe" id="probe" role="status" aria-live="polite" hidden>
-      <span class="spinner" aria-hidden="true"></span>
+      <svg class="m3" viewBox="0 0 48 48" aria-hidden="true"><circle class="m3-track" cx="24" cy="24" r="20" pathLength="100"/><circle class="m3-arc" cx="24" cy="24" r="20" pathLength="100"/></svg>
       <span id="probe-msg"></span><span class="mono" id="probe-time"></span>
     </div>
     <p class="error" id="result-error" hidden></p>
@@ -80,7 +80,7 @@
     <h2 class="media-title" id="pl-title"></h2>
     <div class="pills mono" id="pl-pills"></div>
     <div class="probe" id="pl-probe" role="status" hidden>
-      <span class="spinner" aria-hidden="true"></span><span id="pl-msg"></span><span class="mono" id="pl-time"></span>
+      <svg class="m3" viewBox="0 0 48 48" aria-hidden="true"><circle class="m3-track" cx="24" cy="24" r="20" pathLength="100"/><circle class="m3-arc" cx="24" cy="24" r="20" pathLength="100"/></svg><span id="pl-msg"></span><span class="mono" id="pl-time"></span>
     </div>
     <div class="card-surface" id="pl-ghost" aria-hidden="true" hidden></div>
     <p class="error" id="pl-error" hidden></p>
@@ -104,10 +104,15 @@
 
   <!-- Saved files -->
   <section class="view" id="view-saved" hidden>
-    <h1>Saved</h1>
+    <h1>Files</h1>
     <p class="sub">Everything here is in your phone's Download/Media Licker folder.</p>
     <p class="error" id="saved-error" hidden></p>
+    <div class="dl-row" id="dl-row" hidden>
+      <h2 class="dl-head" id="dl-head"></h2>
+      <button type="button" class="btn danger" id="cancel-all" hidden>Cancel all</button>
+    </div>
     <div id="saved-jobs"></div>
+    <h2 class="dl-head" id="done-head" hidden>Saved</h2>
     <div id="history"></div>
   </section>
 
@@ -167,7 +172,7 @@
 <nav class="tabs" id="tabs" hidden aria-label="Sections">
   <i class="blob" aria-hidden="true"></i>
   <button type="button" data-tab="home"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg><span>Lick</span></button>
-  <button type="button" data-tab="saved"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span>Saved</span><b id="badge" hidden></b></button>
+  <button type="button" data-tab="saved"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span>Files</span><b id="badge" hidden></b></button>
   <button type="button" data-tab="about"><svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg><span>Settings</span></button>
 </nav>
 

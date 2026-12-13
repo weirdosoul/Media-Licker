@@ -20,6 +20,7 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -37,6 +38,8 @@ class LocalServer(private val context: Context) {
 
     /** A link handed to us by another app's Share menu, waiting for the page to collect it. */
     val sharedLink = AtomicReference<String?>(null)
+    /** Set when the app is opened from a download notification: the page goes to Files. */
+    val openFiles = AtomicBoolean(false)
 
     /**
      * A link on the clipboard that hasn't been offered yet, or null. Android only lets the app in
@@ -129,12 +132,13 @@ class LocalServer(private val context: Context) {
             }
             "GET jobs" -> JSONObject().put("jobs", Jobs.list())
             "POST jobs" -> JSONObject().put("job", Jobs.create(body).json())
-            "POST jobs/cancel" -> JSONObject().also { Jobs.cancel(id) }
+            "POST jobs/cancel" -> JSONObject().also { if (id == "all") Jobs.cancelAll() else Jobs.cancel(id) }
             "GET history" -> JSONObject().put("items", Jobs.history())
             "POST history/open" -> openFile(id, share = false)
             "POST history/share" -> openFile(id, share = true)
             "POST history/forget" -> JSONObject().also { Jobs.forget(id) }
             "GET shared" -> JSONObject().put("url", sharedLink.getAndSet(null) ?: JSONObject.NULL)
+                .put("files", openFiles.getAndSet(false))
             "GET clipboard" -> {
                 val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
                 val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)

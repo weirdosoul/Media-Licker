@@ -66,7 +66,10 @@ Media Licker as a small (about 5 MB) Android app. The whole downloader runs on y
 **[Download the latest APK](https://github.com/zidhuxdev/Media-Licker/releases/latest)**. It needs Android 10 or newer on a 64-bit ARM phone.
 
 - **YouTube playlists:** pick the videos and one quality (1080p to 360p, or MP3). Up to 200 videos, saved in a folder named after the playlist.
-- **Share to save:** share a link from another app, or copy one and open Media Licker.
+- **Share to save:** share a link from another app and a small sheet opens over it: pick a quality, tap Download and carry on. Or copy a link and open Media Licker.
+- **Progress in the notification**, and one "All downloads complete" when a queue of several ends.
+- **Files page:** what is downloading and what is saved, with **Cancel all** for a long queue.
+- **Flaky connections:** a download that drops waits, then carries on from where it stopped.
 - **Instant previews:** the title and cover show first, while the rest loads.
 - **Supported sites:** YouTube, Instagram, Facebook, TikTok, X, Reddit, Vimeo, SoundCloud, Twitch, Pinterest, LinkedIn, Tumblr, Bluesky, Telegram and many more through yt-dlp. Private and sign-in-only posts cannot be saved.
 

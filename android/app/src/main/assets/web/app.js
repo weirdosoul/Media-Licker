@@ -169,6 +169,7 @@ function buildQualities(info) {
 
 /* ── Navigation ── */
 const TABS = ["home", "saved", "about"];
+const ACTIVE = ["queued", "downloading", "retrying", "postprocessing", "saving"]; // job states still under way
 const tabButtons = [...document.querySelectorAll("[data-tab]")];
 const markTab = (index) => tabButtons.forEach((b, i) => b.classList.toggle("on", i === index));
 
@@ -252,7 +253,7 @@ function renderSetup(s) {
   const ratio = s.total > 0 ? Math.min(1, s.done / s.total) : 0;
   $("setup-step").textContent = s.step;
   $("setup-pct").textContent = s.total > 0 ? `${formatBytes(s.done) || "0 KB"} / ${formatBytes(s.total)}` : "";
-  $("setup-fill").style.transform = `scaleX(${s.total > 0 ? ratio : 1})`;
+  $("setup-fill").style.transform = `translateX(${s.total > 0 ? ratio * 100 - 100 : 0}%)`;
   $("setup-fill").parentElement.classList.toggle("skeleton", working && !s.total);
   $("setup-size").textContent = `About ${Math.round(s.downloadSize / 1e6)} MB, once. ${formatBytes(s.freeBytes)} free on this phone.`;
 }
@@ -533,13 +534,13 @@ function qualityRow(opt, i) {
   node.style.animationDelay = `${i * 45}ms`;
 
   opt.update = (job) => {
-    const active = ["queued", "downloading", "postprocessing", "saving"].includes(job.status);
+    const active = ACTIVE.includes(job.status);
     node.classList.add("active");
     progress.hidden = job.status === "error" || job.status === "canceled";
     const v = jobView(job);
     stage.textContent = v.stage;
     pct.textContent = `${v.percent}%`;
-    fill.style.transform = `scaleX(${v.percent / 100})`;
+    fill.style.transform = `translateX(${v.percent - 100}%)`;
     bytes.textContent = v.bytes;
     speed.textContent = v.speed;
     error.textContent = job.error || "";
@@ -554,7 +555,7 @@ function qualityRow(opt, i) {
     const job = opt.job;
     showError("result-error", "");
     try {
-      if (job && ["queued", "downloading", "postprocessing", "saving"].includes(job.status)) {
+      if (job && ACTIVE.includes(job.status)) {
         await api("POST", `jobs/${job.id}/cancel`);
         pollJobs();
       } else if (job?.status === "completed") {
@@ -573,7 +574,7 @@ function qualityRow(opt, i) {
         });
         current.jobs[opt.id] = created.id;
         opt.update(created);
-        pollJobs();
+        show("saved"); // progress lives there
       }
     } catch (err) {
       action.disabled = false;
@@ -584,7 +585,6 @@ function qualityRow(opt, i) {
 }
 
 /* ── Playlists ── */
-const ACTIVE = ["queued", "downloading", "postprocessing", "saving"];
 let quality = "720";
 let folder = "";
 
@@ -691,6 +691,7 @@ function playlistRow(entry, i) {
     row.job = job;
     meta.textContent = {
       queued: "Waiting…",
+      retrying: "Connection lost, retrying…",
       downloading: `Downloading ${Math.round(job.percent || 0)}%`,
       postprocessing: "Merging…",
       saving: "Saving…",
@@ -717,8 +718,9 @@ function refreshPlaylist() {
   const go = $("pl-go");
   go.disabled = queuing || (!busy && !next);
   go.className = busy ? "btn danger wide" : "btn primary wide";
+  const failed = next && waiting().every((r) => r.job?.status === "error");
   go.textContent = queuing ? "Adding to the queue…" : busy ? `Cancel ${busy} left` : next
-    ? `Download ${next} ${quality === "mp3" ? "MP3" : "video"}${next === 1 ? "" : "s"}` : ticked ? "All saved" : "Select videos";
+    ? failed ? `Retry ${next} failed` : `Download ${next} ${quality === "mp3" ? "MP3" : "video"}${next === 1 ? "" : "s"}` : ticked ? "All saved" : "Select videos";
 }
 
 const qualityButtons = [...document.querySelectorAll("[data-q]")];
@@ -756,13 +758,15 @@ $("pl-go").addEventListener("click", async () => {
         const { job } = await api("POST", "jobs", { ...choice, url: r.entry.url, title: r.entry.title, thumbnail: r.entry.thumbnail });
         jobs[r.id] = job.id;
         r.update(job);
+        if (r === chosen[0]) show("saved");
       }
     }
   } catch (err) {
     showError("pl-error", err.message);
   }
   queuing = false;
-  await pollJobs();
+  pollJobs(); // the Files page may hold the rest of the queue by now
+  await null;
   refreshPlaylist();
 });
 $("pl-back").addEventListener("click", () => window.onBack());
@@ -774,6 +778,7 @@ function jobView(job) {
   const percent = job.status === "completed" ? 100 : Math.round(job.percent || 0);
   const stage = {
     queued: "Waiting for a free slot…",
+    retrying: "Connection lost, retrying…",
     downloading: "Downloading…",
     postprocessing: "Merging on your phone…",
     saving: "Saving to Downloads…",
@@ -822,7 +827,7 @@ function jobCard(job) {
   const v = jobView(job);
   card.stage.textContent = v.stage;
   card.pct.textContent = `${v.percent}%`;
-  card.fill.style.transform = `scaleX(${v.percent / 100})`;
+  card.fill.style.transform = `translateX(${v.percent - 100}%)`;
   card.speed.textContent = [v.bytes, v.speed].filter(Boolean).join(" · ");
   card.error.textContent = job.error || "";
   card.error.hidden = !job.error;
@@ -843,6 +848,24 @@ function syncList(container, nodes) {
   container.replaceChildren(...nodes);
 }
 
+// Two taps, so one stray touch cannot throw away a long queue.
+let cancelArmed = null;
+function disarmCancelAll() {
+  clearTimeout(cancelArmed);
+  cancelArmed = null;
+  $("cancel-all").textContent = "Cancel all";
+}
+$("cancel-all").addEventListener("click", async () => {
+  if (!cancelArmed) {
+    $("cancel-all").textContent = "Tap again to confirm";
+    cancelArmed = setTimeout(disarmCancelAll, 3000);
+    return;
+  }
+  disarmCancelAll();
+  await api("POST", "jobs/all/cancel");
+  pollJobs();
+});
+
 let jobTimer = null;
 let finished = new Set();
 async function pollJobs() {
@@ -854,12 +877,19 @@ async function pollJobs() {
     if (job) opt.update(job);
   }
   if (view === "playlist" && current.rows.length) refreshPlaylist();
-  const pending = jobs.filter((j) => ["queued", "downloading", "postprocessing", "saving", "error"].includes(j.status));
+  const rank = (j) => (j.status === "error" ? 2 : j.status === "queued" ? 1 : 0);
+  const pending = jobs.filter((j) => [...ACTIVE, "error"].includes(j.status))
+    .sort((a, b) => rank(a) - rank(b) || a.created - b.created);
   const active = pending.filter((j) => j.status !== "error");
   // Each card exists once, so it is shown in whichever list is on screen.
   syncList($(view === "saved" ? "saved-jobs" : "home-jobs"), pending.map(jobCard));
   $("badge").hidden = !active.length;
   $("badge").textContent = active.length;
+  $("dl-row").hidden = !pending.length;
+  $("cancel-all").hidden = active.length < 2;
+  if (active.length < 2) disarmCancelAll();
+  $("dl-head").textContent = active.length ? `Downloading ${active.length}` : "Not finished";
+  $("done-head").hidden = !pending.length;
   const done = jobs.filter((j) => j.status === "completed" && !finished.has(j.id));
   if (done.length) {
     done.forEach((j) => finished.add(j.id));
@@ -879,7 +909,7 @@ async function loadHistory() {
   shownHistory = state;
   if (!items.length) {
     $("history").replaceChildren(
-      el("div", { class: "card-surface empty" }, "Nothing saved yet. Paste a link and your files will show up here.",
+      el("div", { class: "card-surface empty" }, "No files yet. Paste a link and your downloads will show up here.",
         el("button", { type: "button", class: "btn primary", onclick: () => (leaveResult(), show("home")) }, "Paste a link")),
     );
     return;
@@ -913,8 +943,9 @@ async function loadHistory() {
 /* ── Links shared from other apps ── */
 async function takeShared() {
   if (view === "setup") return;
-  const { url } = await api("GET", "shared");
+  const { url, files } = await api("GET", "shared");
   if (url) openLink(url);
+  else if (files) show("saved"); // opened from a download notification
 }
 window.onShared = takeShared;
 
@@ -928,7 +959,10 @@ async function offerCopied() {
   $("offer-url").textContent = url;
   $("offer").hidden = false;
 }
-window.onFocused = offerCopied;
+window.onFocused = () => {
+  offerCopied();
+  pollJobs(); // downloads may have been started from the share popup meanwhile
+};
 $("offer-no").addEventListener("click", () => ($("offer").hidden = true));
 $("offer").addEventListener("click", (e) => e.target === $("offer") && ($("offer").hidden = true));
 $("offer-yes").addEventListener("click", () => openLink($("offer-url").textContent));
