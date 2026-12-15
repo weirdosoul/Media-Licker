@@ -7,7 +7,7 @@
 </p>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](./LICENSE)
-[![yt-dlp](https://img.shields.io/badge/Powered%20by-yt--dlp%20%2B%20FFmpeg-FF0000)](https://github.com/yt-dlp/yt-dlp)
+[![yt-dlp](https://img.shields.io/badge/Powered%20by-yt--dlp%20%2B%20FFmpeg-FF0000)](https://github.com/yt-dlp/yt-dlp) 
 
 **Media Licker** is a fast, open-source, dual-interface (**Web App + Telegram Bot**) video and audio downloader powered by **`yt-dlp`**, **`FFmpeg`**, **Cloudflare Pages & Workers**, and **Railway**.
 
